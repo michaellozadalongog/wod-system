@@ -272,3 +272,26 @@ Paste a transcript or upload one (txt, vtt, srt, pdf, docx), or upload audio or 
 | Logs | `cd /opt/wod && docker compose logs -f app` |
 
 **Security notes:** `.env` holds keys, so the installer locks it to root (chmod 600). The updater controls Docker, so keep the box dedicated to WOD only. Put an **Access policy** (email login) on each Cloudflare tunnel, which adds a second lock in front of the admin token.
+
+## Hosted plan (many clients on your own box)
+
+For clients who don't want a box in their shop, run them on **your** hosting box (the C4 SE).
+Each client is a separate stack: its own database, media, logins and keys. They share one
+Cloudflare Tunnel and one nightly updater.
+
+```bash
+# once, on the hosting box (Ubuntu Server)
+git clone https://github.com/michaellozadalongog/wod-system /opt/wod-src     # private repo: use a GitHub token
+echo <ghcr-read-token> | docker login ghcr.io -u michaellozadalongog --password-stdin
+sudo bash /opt/wod-src/host/wod-host.sh setup
+
+# each new client
+sudo bash /opt/wod-src/host/wod-host.sh add huikupaa "Huikupaa"
+```
+
+`add` prints the Cloudflare public hostname to create (`huikupaa.<your-domain>` → `http://wod-huikupaa-app:8000`)
+and the client's admin token. Other commands: `list`, `stop ID`, `start ID`, `restart ID`, `logs ID`,
+`backup`, `update`, `archive ID` (stops the client and keeps a .tar.gz of its data; nothing is deleted).
+
+Capacity: each client is capped at 700 MB of memory (`MEM_LIMIT`), so a 16 GB box holds about 15–18 clients
+with headroom. Put the box on a UPS; if it's off, every hosted client is down.

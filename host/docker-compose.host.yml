@@ -1,0 +1,40 @@
+# Shared pieces for the WOD hosting box: one Cloudflare Tunnel for every client, and the nightly updater.
+name: wod-host
+
+services:
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN}
+    networks: [wodnet]
+
+  # Every night at 3:00am HST, pulls the newest image and restarts each client that is behind.
+  updater:
+    image: docker:27-cli
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/wod-host:/opt/wod-host
+    working_dir: /opt/wod-host
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "updater running (checks 03:00 HST = 13:00 UTC)"
+        while true; do
+          if [ "$$(date -u +%H)" = "13" ]; then
+            for d in /opt/wod-host/clients/*/; do
+              [ -f "$$d/.env" ] || continue
+              (cd "$$d" && docker compose pull -q && docker compose up -d)
+            done
+            docker image prune -f
+            sleep 3700
+          fi
+          sleep 600
+        done
+    networks: [wodnet]
+
+networks:
+  wodnet:
+    external: true

@@ -1,0 +1,27 @@
+# One hosted client. Created and run by wod-host.sh; each client gets its own copy of this
+# project (own .env, own data folder, own database). Nothing is shared between clients.
+x-wod: &wod
+  image: ${WOD_IMAGE:-ghcr.io/michaellozadalongog/wod-system:latest}
+  env_file: .env
+  volumes:
+    - ./data:/data
+  restart: unless-stopped
+  networks: [wodnet]
+  mem_limit: ${MEM_LIMIT:-700m}
+  logging:
+    driver: local
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  app:
+    <<: *wod
+    container_name: wod-${SITE_ID}-app
+  scheduler:
+    <<: *wod
+    container_name: wod-${SITE_ID}-scheduler
+    command: ["python", "scheduler.py"]
+    depends_on: [app]
+
+networks:
+  wodnet:
+    external: true
