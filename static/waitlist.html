@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Join the waitlist</title>
+<style>
+body{margin:0;font:17px/1.5 system-ui,sans-serif;background:#fbf8f3;color:#0b1f1e;display:flex;justify-content:center}
+main{width:100%;max-width:440px;padding:28px 20px}h1{font-size:26px;margin:0 0 4px;color:#0b5f59}
+.card{background:#fff;border-radius:18px;padding:20px;box-shadow:0 4px 20px rgba(0,0,0,.06);margin-top:16px}
+input,select{width:100%;box-sizing:border-box;padding:13px;border:1px solid #cbd5e1;border-radius:12px;font:inherit;margin:6px 0 12px}
+button{width:100%;padding:14px;border:0;border-radius:12px;background:#0b5f59;color:#fff;font:700 17px system-ui;cursor:pointer}
+.ghost{background:#fff;color:#0b5f59;border:1px solid #0b5f59;margin-top:10px}
+.num{font-size:64px;font-weight:800;color:#ff5a36;text-align:center;line-height:1}.c{text-align:center}.small{font-size:13px;color:#5b6b69}
+label.chk{display:flex;gap:10px;align-items:flex-start;font-size:14px}label.chk input{width:auto;margin-top:4px}
+</style></head><body><main>
+<h1 id="nm">Waitlist</h1><div class="small" id="sub"></div><div id="box"></div>
+</main><script>
+{
+const key = location.pathname.split("/").pop(), api = `/api/public/${key}`, box = document.getElementById("box");
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let ticket = null; try { ticket = localStorage.getItem("wl_" + key); } catch (e) {}
+let poll;
+async function info() { const d = await (await fetch(api + "/waitlist-info")).json(); document.getElementById("nm").textContent = d.name; document.getElementById("sub").textContent = d.open ? `${d.waiting} waiting right now` : "The waitlist is closed right now"; return d; }
+function form() {
+  box.innerHTML = `<div class="card"><form id="f"><label>Name</label><input id="n" required maxlength="60" autocomplete="given-name">
+  <label>Party size</label><select id="p">${Array.from({length: 12}, (_, i) => `<option>${i + 1}</option>`).join("")}</select>
+  <label>Mobile (optional)</label><input id="ph" type="tel" autocomplete="tel" placeholder="808-555-1234">
+  <label class="chk"><input type="checkbox" id="ok"> Text me once when it's my turn. Msg & data rates may apply. Reply STOP to opt out.</label>
+  <button style="margin-top:14px">Join the line</button></form></div>`;
+  document.getElementById("f").onsubmit = async e => {
+    e.preventDefault();
+    const r = await fetch(api + "/waitlist", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name: n.value, party: +p.value, phone: ph.value, texts_ok: ok.checked})});
+    const d = await r.json(); if (!r.ok) return alert(d.detail || "Try again");
+    ticket = d.ticket; try { localStorage.setItem("wl_" + key, ticket); } catch (e) {} status();
+  };
+}
+async function status() {
+  clearTimeout(poll);
+  const r = await fetch(`${api}/waitlist/${ticket}`); if (!r.ok) { ticket = null; try { localStorage.removeItem("wl_" + key); } catch (e) {} return form(); }
+  const d = await r.json();
+  if (["seated", "removed", "left"].includes(d.status)) { try { localStorage.removeItem("wl_" + key); } catch (e) {} box.innerHTML = `<div class="card c"><b>Mahalo!</b> Your spot is closed.<button class="ghost" onclick="location.reload()">Join again</button></div>`; return; }
+  box.innerHTML = `<div class="card c"><div class="small">Your number</div><div class="num">#${d.number}</div>
+   <p style="font-size:20px"><b>${d.status === "notified" ? "It's your turn! Head to the counter 🤙" : d.ahead === 0 ? "You're next!" : `${d.ahead} ${d.ahead === 1 ? "party" : "parties"} ahead of you`}</b></p>
+   <div class="small">Keep this page open. It updates by itself.</div><button class="ghost" id="lv">Leave the line</button></div>`;
+  document.getElementById("lv").onclick = async () => { await fetch(`${api}/waitlist/${ticket}/leave`, {method: "POST"}); status(); };
+  if (d.status === "notified" && navigator.vibrate) navigator.vibrate([300, 150, 300]);
+  poll = setTimeout(status, 15000);
+}
+info().then(d => ticket ? status() : d.open ? form() : null);
+}
+</script></body></html>

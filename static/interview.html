@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>West Oahu Digital — Business Intake</title>
+<style>
+body{margin:0;font:16px system-ui,sans-serif;background:#f0fdfa;color:#0f172a;display:flex;justify-content:center}
+main{max-width:560px;width:100%;padding:32px 20px}
+h1{font-size:22px;color:#0f766e;margin:0 0 4px}.sub{color:#475569;margin:0 0 24px}
+.card{background:#fff;border-radius:16px;padding:22px;box-shadow:0 4px 20px rgba(15,118,110,.1)}
+.step{font-size:13px;color:#0f766e;font-weight:600}.q{font-size:19px;margin:8px 0 14px}
+textarea{width:100%;box-sizing:border-box;min-height:110px;border:1px solid #cbd5e1;border-radius:10px;padding:12px;font:inherit}
+button{margin-top:12px;background:#0f766e;color:#fff;border:0;border-radius:10px;padding:12px 20px;font:inherit;font-weight:600;cursor:pointer}
+.bar{height:6px;background:#e2e8f0;border-radius:3px;margin-bottom:18px}.bar div{height:100%;background:#0f766e;border-radius:3px;width:0}
+</style></head><body><main>
+<h1>West Oahu Digital</h1><p class="sub">Quick business intake — about 5 minutes. Mahalo!</p>
+<div class="card"><div class="bar"><div id="bar"></div></div>
+<div class="step" id="step"></div><div class="q" id="q">Loading…</div>
+<textarea id="a" placeholder="Your answer"></textarea><button id="go">Next</button></div>
+</main><script>
+const sid = localStorage.getItem("wod_iv") || crypto.randomUUID(); localStorage.setItem("wod_iv", sid);
+async function send(answer) {
+  const r = await fetch("/api/public/interview", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({session:sid,answer})});
+  const d = await r.json();
+  if (d.done) { document.querySelector(".card").innerHTML = "<p class='q'>"+(d.message||"Done!")+"</p>"; return; }
+  step.textContent = `Question ${d.step} of ${d.total}`; q.textContent = d.question;
+  bar.style.width = ((d.step-1)/d.total*100)+"%"; a.value = ""; a.focus();
+}
+go.onclick = () => { if (a.value.trim()) send(a.value); };
+send("");
+</script></body></html>

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Teleprompter</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
+video#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);opacity:.55}
+#wrap{position:fixed;left:0;right:0;top:env(safe-area-inset-top,0);height:42vh;overflow:hidden;
+  -webkit-mask-image:linear-gradient(#0000,#000 12%,#000 80%,#0000);mask-image:linear-gradient(#0000,#000 12%,#000 80%,#0000)}
+#txt{padding:16vh 6vw 50vh;font-weight:700;line-height:1.35;text-align:center;text-shadow:0 2px 8px #000;will-change:transform}
+#txt .cue{display:block;font-size:.45em;font-weight:500;color:#9fe7dc;margin:1.2em 0 .3em;text-transform:none}
+#txt.mirror{transform:scaleX(-1)}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:12px 14px calc(14px + env(safe-area-inset-bottom,0));background:linear-gradient(#0000,#000c 40%);display:flex;flex-direction:column;gap:10px}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between}
+button{border:0;border-radius:14px;padding:10px 8px;flex:1 1 0;min-width:0;font:700 16px system-ui;background:#ffffff22;color:#fff;min-height:48px}
+#rec{flex:none;width:72px;height:72px;border-radius:50%;background:#dc2626;border:5px solid #fff;font-size:0}#rec.on{border-radius:18px;transform:scale(.8)}
+label{font-size:13px;display:flex;flex-direction:column;gap:4px;flex:1}input[type=range]{width:100%}
+#count{position:fixed;inset:0;display:none;align-items:center;justify-content:center;font:900 30vw system-ui;color:#fff;text-shadow:0 4px 30px #000}
+#msg{position:fixed;left:14px;right:14px;top:44vh;text-align:center;font-weight:600;text-shadow:0 2px 8px #000}
+#title{position:fixed;top:calc(6px + env(safe-area-inset-top,0));left:14px;font-size:12px;opacity:.7;z-index:2}
+</style></head><body>
+<video id="cam" autoplay playsinline muted></video>
+<div id="title"></div>
+<div id="wrap"><div id="txt">Loading your script…</div></div>
+<div id="msg"></div>
+<div id="count"></div>
+<div class="bar">
+  <div class="row"><label>Speed<input id="spd" type="range" min="10" max="120" value="45"></label><label>Size<input id="sz" type="range" min="22" max="64" value="36"></label></div>
+  <div class="row"><button id="mir">Mirror</button><button id="play">▶ Practice</button><button id="rec" aria-label="Record"></button><button id="cambtn">📷</button><button id="top">↺</button></div>
+</div>
+<script>
+{
+const token = location.pathname.split("/").pop(), $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let y = 0, running = false, last = 0, stream = null, rec = null, chunks = [];
+const txt = $("txt"), msg = t => { $("msg").textContent = t; clearTimeout(msg.h); if (t) msg.h = setTimeout(() => $("msg").textContent = "", 5000); };
+fetch(`/api/prompter/${token}`).then(r => r.json()).then(d => {
+  $("title").textContent = `${d.title} · ~${d.seconds}s · ${d.words} words`;
+  txt.innerHTML = d.lines.map(l => `${l.cue ? `<span class="cue">${esc(l.cue)}</span>` : ""}${esc(l.text)}`).join("<br>");
+  size();
+});
+function size() { txt.style.fontSize = $("sz").value + "px"; }
+$("sz").oninput = size;
+function frame(t) {
+  if (!running) return;
+  const dt = last ? (t - last) / 1000 : 0; last = t;
+  y += dt * +$("spd").value;
+  txt.style.transform = `translateY(${-y}px)` + (txt.classList.contains("mirror") ? " scaleX(-1)" : "");
+  if (y > txt.scrollHeight - 40) { running = false; if (rec) stopRec(); $("play").textContent = "▶ Practice"; return; }
+  requestAnimationFrame(frame);
+}
+function go() { running = true; last = 0; requestAnimationFrame(frame); }
+function pause() { running = false; }
+$("play").onclick = () => { if (running) { pause(); $("play").textContent = "▶ Practice"; } else { go(); $("play").textContent = "⏸ Pause"; } };
+$("wrap").onclick = () => running ? pause() : go();
+$("top").onclick = () => { pause(); y = 0; txt.style.transform = txt.classList.contains("mirror") ? "scaleX(-1)" : ""; $("play").textContent = "▶ Practice"; };
+$("mir").onclick = () => { txt.classList.toggle("mirror"); txt.style.transform = `translateY(${-y}px)` + (txt.classList.contains("mirror") ? " scaleX(-1)" : ""); };
+async function camera() {
+  if (stream) return stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: "user", width: {ideal: 1080}, height: {ideal: 1920}}, audio: true});
+    $("cam").srcObject = stream; return stream;
+  } catch (e) { msg("Allow the camera and microphone to record. You can still use it as a teleprompter."); return null; }
+}
+$("cambtn").onclick = camera;
+function countdown(n) { return new Promise(res => { const c = $("count"); c.style.display = "flex"; const t = () => { if (n === 0) { c.style.display = "none"; return res(); } c.textContent = n--; setTimeout(t, 800); }; t(); }); }
+async function startRec() {
+  const s = await camera(); if (!s) return;
+  if (!window.MediaRecorder) return msg("Recording isn't supported in this browser. Use your camera app and read from here.");
+  const type = ["video/mp4", "video/webm;codecs=vp9,opus", "video/webm"].find(t => MediaRecorder.isTypeSupported(t)) || "";
+  $("top").click(); await countdown(3);
+  chunks = []; rec = new MediaRecorder(s, type ? {mimeType: type} : undefined);
+  rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  rec.onstop = upload; rec.start(1000); $("rec").classList.add("on"); go(); $("play").textContent = "⏸ Pause";
+}
+function stopRec() { if (rec && rec.state !== "inactive") rec.stop(); $("rec").classList.remove("on"); pause(); $("play").textContent = "▶ Practice"; }
+$("rec").onclick = () => rec && rec.state === "recording" ? stopRec() : startRec();
+async function upload() {
+  const type = rec.mimeType || "video/webm", ext = type.includes("mp4") ? "mp4" : "webm";
+  const blob = new Blob(chunks, {type}); rec = null;
+  msg(`Uploading take (${(blob.size / 1048576).toFixed(1)} MB)…`);
+  const fd = new FormData(); fd.append("file", blob, `take.${ext}`);
+  try { const r = await fetch(`/api/prompter/${token}/upload`, {method: "POST", body: fd}); const d = await r.json();
+    msg(r.ok ? `Take ${d.take} saved to the script ✅ Record another or close this page.` : (d.detail || "Upload failed"));
+  } catch (e) { msg("Upload failed. Check your connection and record again."); }
+}
+}
+</script></body></html>

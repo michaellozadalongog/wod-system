@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WOD Screen</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--t:#0b5f59;--c:#ff5a36;--sand:#fbf8f3}
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#071a19;color:#fff;font:2vw/1.35 Inter,system-ui,sans-serif;cursor:none}
+h1,h2,.big{font-family:Outfit,system-ui,sans-serif;margin:0;line-height:1.05}
+.bar{position:fixed;left:0;right:0;bottom:0;height:9vh;background:var(--t);display:flex;align-items:center;justify-content:space-between;padding:0 3vw;font-size:2.2vw;font-weight:600;z-index:3}
+.bar .now{background:var(--c);padding:.6vh 1.4vw;border-radius:99px}
+.slide{position:fixed;inset:0 0 9vh 0;opacity:0;transition:opacity 1s;display:flex;align-items:center;justify-content:center}
+.slide.on{opacity:1}
+.media{background:#000}.media img,.media video{width:100%;height:100%;object-fit:contain}
+.media .cap{position:absolute;left:3vw;right:3vw;bottom:3vh;font-size:2.4vw;text-shadow:0 2px 12px #000;max-height:20vh;overflow:hidden}
+.rev{flex-direction:column;padding:6vw;text-align:center;background:linear-gradient(160deg,#0b5f59,#071a19)}
+.rev .stars{color:#ffd166;font-size:5vw;letter-spacing:.5vw}.rev q{font:600 3.6vw/1.25 Outfit,sans-serif;max-width:80vw;margin:3vh 0}.rev .who{font-size:2.4vw;opacity:.8}
+.spec{flex-direction:column;background:var(--sand);color:#0b1f1e;padding:5vw}.spec h2{font-size:5vw;color:var(--t);margin-bottom:4vh}
+.spec .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(28vw,1fr));gap:2vw;width:100%}
+.spec .it{background:#fff;border-radius:2vw;padding:2.5vw;display:flex;justify-content:space-between;align-items:center;font-size:2.6vw;font-weight:600}
+.spec .it b{color:var(--c);font-family:Outfit}
+.qrs{gap:5vw;background:#fff;color:#0b1f1e;flex-wrap:wrap;padding:4vw}
+.qrs .q{text-align:center;font:700 2.6vw Outfit,sans-serif}.qrs img{width:22vw;height:22vw;display:block;margin:0 auto 2vh}
+.msg{background:var(--c);flex-direction:column;padding:6vw;text-align:center}.msg h1{font-size:6vw;text-wrap:balance}
+.wl{flex-direction:column;background:#071a19}.wl h2{font-size:4vw;margin-bottom:4vh;color:#9fe7dc}.wl .n{font:800 7vw Outfit,sans-serif;color:var(--c)}
+/* staff board */
+.board{display:grid;grid-template-columns:repeat(3,1fr);gap:1.2vw;padding:1.2vw 1.2vw 10vh;height:100%;font-size:1.25vw}
+.col{background:#0e2826;border-radius:1vw;padding:1.2vw;overflow:hidden}.col h2{font-size:1.8vw;margin-bottom:1vh;color:#9fe7dc;display:flex;justify-content:space-between}
+.row{padding:.9vh 0;border-bottom:1px solid #1d3d3a;display:flex;justify-content:space-between;gap:1vw}.row:last-child{border:0}
+.row small{opacity:.7}.pill{background:#ffffff1a;border-radius:99px;padding:.2vh .8vw;font-size:1vw;white-space:nowrap}.hot{background:var(--c)}
+.empty{opacity:.5;padding:1vh 0}
+.em{position:fixed;inset:0 0 9vh 0;background:#b91c1c;color:#fff;display:flex;flex-direction:column;justify-content:center;padding:3vw 4vw;z-index:5;overflow:hidden}
+.em h1{font-size:4.6vw;margin-bottom:1.5vh;text-wrap:balance}.em .emsg{font-size:2.8vw;font-weight:600;max-width:85vw}
+.em .grid{display:grid;grid-template-columns:1fr 1fr;gap:1.5vw;margin-top:3vh;font-size:2vw}.em .box{background:#0003;border-radius:1.5vw;padding:2vw}
+.em .box b{display:block;font-size:1.6vw;opacity:.85;text-transform:uppercase;letter-spacing:.1vw}.em .foot{margin-top:2.5vh;font-size:1.5vw;opacity:.95}
+.em.staff{position:static;border-radius:1vw;padding:1.5vw;margin:1.2vw 1.2vw 0}
+</style></head><body>
+<div id="app"></div>
+<div class="bar"><span id="bn"></span><span id="bm"></span></div>
+<script>
+{
+const token = location.pathname.split("/").pop(), mode = new URLSearchParams(location.search).get("mode") || "shop";
+const app = document.getElementById("app"), esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let data = null, slides = [], idx = 0, timer;
+async function load() {
+  try { const r = await fetch(`/api/tv/${token}/${mode}`); if (r.ok) data = await r.json(); } catch (e) {}
+  return data;
+}
+function buildShop(d) {
+  const s = [];
+  d.media.forEach(m => s.push({kind: "media", html: (/\.(mp4|webm|mov)$/i.test(m.media_url) ? `<video src="${esc(m.media_url)}" muted playsinline></video>` : `<img src="${esc(m.media_url)}" alt="">`) + (m.text && m.channel !== "tiktok" ? `<div class="cap">${esc(m.text.slice(0, 180))}</div>` : "")}));
+  d.reviews.forEach(r => s.push({kind: "rev", html: `<div class="stars">${"★".repeat(r.rating)}</div><q>${esc(r.text)}</q><div class="who">${esc(r.author)} · Google review</div>`}));
+  if (d.specials.length) s.push({kind: "spec", html: `<h2>Order &amp; pay online</h2><div class="grid">${d.specials.slice(0, 6).map(x => `<div class="it">${esc(x.name)} <b>${esc(x.price)}</b></div>`).join("")}</div>`});
+  if (d.message) s.push({kind: "msg", html: `<h1>${esc(d.message)}</h1>`});
+  const q = Object.entries(d.qr);
+  if (q.length) s.push({kind: "qrs", html: q.map(([label, url]) => `<div class="q"><img src="/qr.svg?data=${encodeURIComponent(url)}" alt="">${esc(label)}</div>`).join("")});
+  if (d.waitlist.on) s.push({kind: "wl", html: `<h2>Waitlist</h2>${d.waitlist.now.length ? `<div>Now serving</div><div class="n">${d.waitlist.now.map(esc).join(" · ")}</div>` : ""}<div style="margin-top:3vh;display:flex;align-items:center;gap:3vw">${d.qr["Join the waitlist"] ? `<img src="/qr.svg?data=${encodeURIComponent(d.qr["Join the waitlist"])}" alt="" style="width:16vw;height:16vw;background:#fff;border-radius:1vw;padding:.6vw">` : ""}<span>${d.waitlist.count} ${d.waitlist.count === 1 ? "party" : "parties"} waiting<br>Scan to join the line</span></div>`});
+  if (!s.length) s.push({kind: "msg", html: `<h1>${esc(d.name)}</h1><p>Aloha! Welcome in.</p>`});
+  return s;
+}
+function show() {
+  clearTimeout(timer);
+  const els = app.querySelectorAll(".slide"); if (!els.length) return;
+  els.forEach(e => e.classList.remove("on"));
+  const el = els[idx % els.length]; el.classList.add("on");
+  const v = el.querySelector("video");
+  if (v) { v.currentTime = 0; v.play().catch(() => {}); v.onended = next; timer = setTimeout(next, 30000); }
+  else timer = setTimeout(next, slides[idx % slides.length].kind === "qrs" ? 15000 : 10000);
+}
+async function next() { idx++; if (idx % slides.length === 0) await renderShop(false); show(); }
+function emHTML(e) {
+  const a = e.alerts[0];
+  return `<div class="em"><h1>⚠️ ${esc(a ? a.event : "Emergency")}</h1><div class="emsg">${esc(e.message)}</div>
+   <div class="grid">${e.assembly_point ? `<div class="box"><b>Go here</b>${esc(e.assembly_point)}</div>` : ""}${e.shelter_info ? `<div class="box"><b>Shelter</b>${esc(e.shelter_info)}</div>` : ""}
+   ${a && a.instruction ? `<div class="box" style="grid-column:1/-1"><b>Official instructions</b>${esc(a.instruction.slice(0, 400))}</div>` : ""}</div>
+   <div class="foot">Danger? Call 911. Follow official updates: ${e.official.slice(1).map(o => esc(o[1])).join(" · ")}${e.checked ? ` · Alerts last checked ${esc(e.checked.slice(11, 16))}` : ""}</div></div>`;
+}
+async function renderShop(first) {
+  const d = await load(); if (!d) return;
+  if (d.emergency && d.emergency.on) { clearTimeout(timer); app.innerHTML = emHTML(d.emergency); document.getElementById("bn").textContent = d.name; document.getElementById("bm").textContent = "Emergency mode"; setTimeout(() => renderShop(true), 30000); return; }
+  document.getElementById("bn").textContent = d.name + (d.phone ? " · " + d.phone : "");
+  document.getElementById("bm").innerHTML = d.waitlist.now.length ? `<span class="now">Now serving ${esc(d.waitlist.now[0])}</span>` : "";
+  slides = buildShop(d);
+  app.innerHTML = slides.map(s => `<div class="slide ${s.kind}">${s.html}</div>`).join("");
+  if (first) { idx = 0; show(); }
+}
+const list = (items, fn, empty) => items.length ? items.map(fn).join("") : `<div class="empty">${empty}</div>`;
+async function renderStaff() {
+  const d = await load(); if (!d) return;
+  document.getElementById("bn").textContent = d.name + " · staff board";
+  document.getElementById("bm").textContent = d.time;
+  const em = d.emergency || {on: false, crew: []};
+  app.innerHTML = (em.on ? `<div class="em staff"><b style="font-size:2vw">⚠️ EMERGENCY MODE ${em.alerts.length ? "· " + esc(em.alerts.join(", ")) : ""}</b><div style="font-size:1.4vw;margin:.5vh 0 1vh">${esc(em.message)}</div>
+   <div style="display:flex;flex-wrap:wrap;gap:.6vw">${em.crew.map(c => `<span class="pill" style="font-size:1.3vw;background:${c.status === "safe" ? "#15803d" : c.status === "help" ? "#000" : "#ffffff33"}">${c.status === "safe" ? "✅" : c.status === "help" ? "🆘" : "❔"} ${esc(c.name)}${c.at ? " " + esc(c.at) : ""}</span>`).join("")}</div></div>` : "") + `<div class="board">
+   <div class="col"><h2>Today's bookings <span>${d.bookings.length}</span></h2>${list(d.bookings, b => `<div class="row"><span>${esc(b.name)}<br><small>${esc(b.service)}</small></span><span class="pill">${esc(new Date(b.start).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}))}</span></div>`, "No bookings yet today")}</div>
+   <div class="col"><h2>Crew on the clock <span>${d.on_clock.length}</span></h2>${list(d.on_clock, o => `<div class="row"><span>${esc(o.name)}<br><small>${esc(o.title || "No job")}${o.address ? " · " + esc(o.address) : ""}</small></span><span class="pill hot">since ${esc(o.clock_in.slice(11, 16))}</span></div>`, "Nobody clocked in")}
+    <h2 style="margin-top:2vh">Jobs today <span>${d.jobs.length}</span></h2>${list(d.jobs, j => `<div class="row"><span>${esc(j.title)}<br><small>${esc(j.employee || "unassigned")} · ${esc(j.start_time)}</small></span><span class="pill">${esc(j.status.replace("_", " "))}</span></div>`, "No jobs today")}</div>
+   <div class="col"><h2>Waitlist <span>${d.waitlist.length}</span></h2>${list(d.waitlist, w => `<div class="row"><span>#${w.number} ${esc(w.name)} <small>(${w.party})</small></span><span class="pill ${w.status === "notified" ? "hot" : ""}">${w.status === "notified" ? "called" : "since " + esc(w.since)}</span></div>`, "No one waiting")}
+    <h2 style="margin-top:2vh">New leads (24h) <span>${d.leads.length}</span></h2>${list(d.leads, l => `<div class="row"><span>${esc(l.name || l.contact)}<br><small>${esc(l.source)}</small></span><span class="pill">${esc(l.created.slice(11, 16))}</span></div>`, "No new leads")}
+    <h2 style="margin-top:2vh">Drafts to approve <span>${d.drafts}</span></h2></div></div>`;
+}
+if (mode === "staff") { renderStaff(); setInterval(renderStaff, 30000); }
+else { renderShop(true); }
+setInterval(() => location.reload(), 6 * 3600 * 1000);  // fresh page every 6h on a TV that never closes
+}
+</script></body></html>

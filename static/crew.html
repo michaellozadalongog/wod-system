@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes"><title>WOD Crew</title>
+<style>
+body{margin:0;font:16px system-ui,sans-serif;background:#f0fdfa;color:#0f172a}
+header{background:#0f766e;color:#fff;padding:16px;font-weight:700;display:flex;justify-content:space-between}
+header button{background:rgba(255,255,255,.2);border:0;color:#fff;border-radius:8px;padding:4px 10px}
+main{padding:16px;max-width:520px;margin:auto}
+.card{background:#fff;border-radius:14px;padding:16px;margin-bottom:12px;box-shadow:0 2px 10px rgba(0,0,0,.06)}
+input{width:100%;box-sizing:border-box;padding:12px;border:1px solid #cbd5e1;border-radius:10px;font:inherit;margin:4px 0 10px}
+.btn{display:block;width:100%;padding:14px;border:0;border-radius:12px;font:inherit;font-weight:700;margin-top:8px;text-align:center;text-decoration:none;box-sizing:border-box}
+.go{background:#0f766e;color:#fff}.out{background:#dc2626;color:#fff}.nav{background:#2563eb;color:#fff}.done{background:#e2e8f0;color:#0f172a}
+.status{font-size:14px;color:#0f766e;font-weight:600}.meta{color:#64748b;font-size:14px;margin:4px 0}
+.clock{font-size:28px;font-weight:800;text-align:center}
+</style></head><body>
+<header><span>WOD Crew</span><button id="lo" style="display:none" onclick="logout()">Log out</button></header>
+<main id="m"></main>
+<button id="cmic" style="position:fixed;right:18px;bottom:18px;width:66px;height:66px;border-radius:50%;border:0;background:#0f766e;color:#fff;font-size:28px;box-shadow:0 8px 24px rgba(0,0,0,.25);display:none" aria-label="Voice">🎙️</button>
+<div id="csay" style="position:fixed;left:16px;right:96px;bottom:24px;background:#10211f;color:#fff;border-radius:14px;padding:10px 14px;display:none"></div>
+<script>
+let T = localStorage.getItem("crew_tok"), timer;
+const m = document.getElementById("m"), esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function api(p, b) {
+  const r = await fetch("/api/crew/" + p, {method: b ? "POST" : "GET", headers: {"Content-Type": "application/json", "X-Crew-Token": T || ""}, body: b ? JSON.stringify(b) : undefined});
+  const d = await r.json(); if (r.status === 401 && p !== "login") return logout(); if (!r.ok) { alert(d.detail || "Error"); throw d; } return d;
+}
+function where() { return new Promise(res => navigator.geolocation ? navigator.geolocation.getCurrentPosition(p => res({lat: p.coords.latitude, lng: p.coords.longitude}), () => res({}), {timeout: 8000, enableHighAccuracy: true}) : res({})); }
+function loginView() {
+  document.getElementById("lo").style.display = "none";
+  m.innerHTML = `<div class="card"><h3>Clock in</h3><input id="n" placeholder="Your name" autocomplete="username"><input id="p" placeholder="PIN" type="password" inputmode="numeric" autocomplete="current-password"><button class="btn go" onclick="login()">Log in</button></div>`;
+}
+async function login() { const d = await api("login", {name: n.value, pin: p.value}); T = d.token; localStorage.setItem("crew_tok", T); home(); }
+function logout() { localStorage.removeItem("crew_tok"); T = null; loginView(); }
+async function home() {
+  document.getElementById("lo").style.display = "block";
+  const d = await api("today"); clearInterval(timer); const on = d.on_clock;
+  let em = {on: false, texts: false}; try { em = await (await fetch("/api/crew/emergency", {headers: {"X-Crew-Token": T}})).json(); } catch (e) {}
+  let h = em.on ? `<div class="card" style="background:#b91c1c;color:#fff"><b style="font-size:20px">⚠️ EMERGENCY · ${esc(em.business)}</b><p>${esc(em.message)}</p>${em.assembly_point ? `<p><b>Go to:</b> ${esc(em.assembly_point)}</p>` : ""}
+    <button class="btn" style="background:#fff;color:#15803d" onclick="safe('safe')">✅ I'm safe</button><button class="btn" style="background:#000;color:#fff" onclick="safe('help')">🆘 I need help</button>
+    <div style="font-size:13px;margin-top:8px">In danger? Call 911 first.</div></div>` : "";
+  h += `<div class="card"><div class="meta">Aloha, ${esc(d.name)}</div>`;
+  if (on) {
+    h += `<div class="status">● On the clock</div><div class="clock" id="ck"></div><input id="note" placeholder="Note (type 'done' if job finished)"><button class="btn out" onclick="out()">Clock out</button>`;
+  } else h += `<div class="status" style="color:#64748b">○ Off the clock</div><button class="btn go" onclick="inn(null)">Clock in (no job)</button>`;
+  h += `</div><h3>Your jobs</h3>`;
+  h += d.jobs.map(j => `<div class="card"><b>${esc(j.title)}</b>${j.client ? " · " + esc(j.client) : ""}
+    <div class="meta">📅 ${esc(j.date)} ${esc(j.start_time)} · ${esc(j.status.replace("_"," "))}</div>
+    <div class="meta">📍 ${esc(j.address) || "No address"}</div>${j.notes ? `<div class="meta">📝 ${esc(j.notes)}</div>` : ""}
+    ${j.client_phone ? `<a class="btn done" href="tel:${esc(j.client_phone)}">Call ${esc(j.client)}</a>` : ""}
+    ${j.address ? `<a class="btn nav" href="${j.directions}" target="_blank">🚗 Drive there</a>` : ""}
+    ${!on && j.status !== "done" ? `<button class="btn go" onclick="inn(${j.id})">Clock in to this job</button>` : ""}
+    ${j.status !== "done" ? `<button class="btn done" onclick="done(${j.id})">Mark job done</button>` : ""}</div>`).join("") || `<div class="card meta">No jobs assigned today.</div>`;
+  h += `<div class="card"><label style="display:flex;gap:10px;align-items:center"><input type="checkbox" style="width:auto;margin:0" ${em.texts ? "checked" : ""} onchange="optin(this.checked)"> Text me during emergencies (tsunami, hurricane, shop closures)</label></div>`;
+  m.innerHTML = h;
+  if (on) { const t0 = new Date(on.clock_in.replace(" ", "T")); const tick = () => { const s = Math.floor((Date.now() - t0) / 1000); ck.textContent = `${Math.floor(s/3600)}h ${String(Math.floor(s%3600/60)).padStart(2,"0")}m`; }; tick(); timer = setInterval(tick, 30000); }
+}
+async function inn(job) { m.insertAdjacentHTML("afterbegin", "<div class='card'>Getting location…</div>"); await api("clock-in", {job_id: job, ...(await where())}); home(); }
+async function out() { const note = document.getElementById("note").value; await api("clock-out", {note, ...(await where())}); home(); }
+async function safe(status) { const note = status === "help" ? (prompt("What's going on? (optional)") || "") : ""; const loc = await where();
+  const r = await (await fetch("/api/crew/safety", {method: "POST", headers: {"Content-Type": "application/json", "X-Crew-Token": T}, body: JSON.stringify({status, note, ...loc})})).json(); alert(r.say); }
+async function optin(on) { await fetch("/api/crew/emergency-texts", {method: "POST", headers: {"Content-Type": "application/json", "X-Crew-Token": T}, body: JSON.stringify({on})}); }
+async function done(id) { await api(`jobs/${id}/done`, {}); home(); }
+const SRc = window.SpeechRecognition || window.webkitSpeechRecognition;
+function csay(t) { const b = document.getElementById("csay"); b.textContent = t; b.style.display = "block"; clearTimeout(csay.h); csay.h = setTimeout(() => b.style.display = "none", 6000);
+  if (window.speechSynthesis) { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)); } }
+document.getElementById("cmic").onclick = () => {
+  if (!SRc) return csay("Voice needs Chrome or Safari.");
+  const r = new SRc(); r.lang = "en-US"; const btn = document.getElementById("cmic"); btn.style.background = "#dc2626";
+  r.onresult = async e => {
+    const text = e.results[0][0].transcript; csay("“" + text + "”");
+    const loc = /clock/i.test(text) ? await where() : {};
+    const res = await fetch("/api/crew/voice", {method: "POST", headers: {"Content-Type": "application/json", "X-Crew-Token": T || ""}, body: JSON.stringify({text, ...loc})});
+    const d = await res.json(); csay(d.say || d.detail || "Try again");
+    if (d.open) window.open(d.open, "_blank"); if (d.reload) home();
+  };
+  r.onend = () => btn.style.background = "#0f766e"; r.start();
+};
+const _home = home; home = async function () { document.getElementById("cmic").style.display = "block"; return _home(); };
+const _lo = logout; logout = function () { document.getElementById("cmic").style.display = "none"; return _lo(); };
+T ? home() : loginView();
+</script></body></html>

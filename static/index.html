@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WOD Command Center</title>
+<style>
+:root{--t:#0f766e;--bg:#f8fafc;--b:#e2e8f0;--mut:#64748b}
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:var(--bg);color:#0f172a}
+header{background:var(--t);color:#fff;padding:14px 18px;font-weight:700;font-size:17px}
+nav{display:flex;flex-direction:column;gap:6px;overflow-x:auto;background:#fff;border-bottom:1px solid var(--b);padding:6px}
+nav button{border:0;background:none;padding:9px 12px;border-radius:8px;cursor:pointer;white-space:nowrap;font:inherit;color:var(--mut)}
+nav button.on{background:#ccfbf1;color:var(--t);font-weight:600}
+main{padding:16px;max-width:1000px;margin:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat,.card{background:#fff;border:1px solid var(--b);border-radius:12px;padding:14px}
+.stat b{display:block;font-size:24px;color:var(--t)}.stat span{color:var(--mut);font-size:12px}
+.card{margin-bottom:10px}.card h4{margin:0 0 6px}.meta{color:var(--mut);font-size:12px;margin-bottom:6px}
+textarea,input,select{width:100%;border:1px solid #cbd5e1;border-radius:8px;padding:9px;font:inherit;margin:3px 0 8px}
+textarea{min-height:90px}button.p{background:var(--t);color:#fff;border:0;border-radius:8px;padding:9px 14px;cursor:pointer;font:inherit;font-weight:600;margin:2px}
+button.s{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:8px 12px;cursor:pointer;font:inherit;margin:2px}
+table{width:100%;border-collapse:collapse;background:#fff}td,th{padding:8px;border-bottom:1px solid var(--b);text-align:left;font-size:13px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}pre{white-space:pre-wrap;font:inherit}
+code{background:#f1f5f9;padding:2px 5px;border-radius:5px;font-size:12px;word-break:break-all}
+@media(max-width:600px){.stack tr{display:grid;padding:8px 0}.stack th{display:none}.stack td{border:0;padding:3px 8px}}
+#mic{position:fixed;right:18px;bottom:18px;width:62px;height:62px;border-radius:50%;border:0;background:var(--t);color:#fff;font-size:26px;box-shadow:0 8px 24px rgba(0,0,0,.25);cursor:pointer;z-index:20}
+#mic.live{background:#dc2626;animation:pulse 1s infinite}@keyframes pulse{50%{transform:scale(1.08)}}@media(prefers-reduced-motion:reduce){#mic.live{animation:none}}
+#vp{position:fixed;right:18px;bottom:92px;width:min(360px,calc(100vw - 36px));background:#fff;border:1px solid var(--b);border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.2);padding:12px;z-index:20;display:none}
+#vp .lg{max-height:280px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin-bottom:8px}#vp .u{align-self:flex-end;background:var(--t);color:#fff;padding:7px 11px;border-radius:12px;max-width:85%}
+#vp .a{align-self:flex-start;background:#f1f5f9;padding:7px 11px;border-radius:12px;max-width:90%}#vp form{display:flex;gap:6px}#vp input{margin:0}
+#login{max-width:360px;margin:60px auto}.hide{display:none}
+</style></head><body>
+<header>West Oahu Digital · Command Center</header>
+<div id="login" class="card"><h4>Admin token</h4><input id="tok" type="password"><button class="p" onclick="login()">Enter</button></div>
+<div id="appw" class="hide"><nav id="nav"></nav><main id="main"></main>
+<div id="vp"><div class="lg" id="vlog"><div class="a">Aloha! Tap the mic and talk, or type. Try "Who's on the clock?" or "Write 3 posts about holiday catering."</div></div>
+<form id="vf"><input id="vin" placeholder="Type a command…"><button class="p">Go</button></form><label class="meta"><input type="checkbox" id="vspeak" checked style="width:auto"> Read replies out loud</label></div>
+<button id="mic" title="Voice commands (hold Shift+Space)">🎙️</button></div>
+<script>
+let TOKEN = sessionStorage.getItem("wod_tok") || "", clients = [];
+const PILLARS = {
+  "🛡️ Protections": {Emergency: emTab, Security: secTab, Audit: auditTab},
+  "🧰 Infrastructure": {Overview: overview, Queue: queueTab, Create: createTab, Marketing: mktTab, Knowledge: kbTab, Phone: phoneTab, Website: siteTab, Payments: payTab, Screens: scrTab, Jobs: jobsTab, Crew: crewTab, Leads: leadsTab, Finder: finderTab, Interviews: ivTab, Money: moneyTab, Clients: clientsTab},
+  "📜 Covenants": {Agreements: legalTab, Compliance: compTab},
+};
+const tabs = Object.assign({}, ...Object.values(PILLARS));
+let PIL = "🧰 Infrastructure";
+const $ = s => document.querySelector(s), esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function api(path, body, method) {
+  const r = await fetch("/api" + path, {method: method || (body ? "POST" : "GET"), headers: {"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json"}, body: body ? JSON.stringify(body) : undefined});
+  if (r.status === 401) { sessionStorage.removeItem("wod_tok"); location.reload(); }
+  const d = await r.json(); if (!r.ok) { alert(d.detail ? JSON.stringify(d.detail) : "Error"); throw d; } return d;
+}
+function login() { TOKEN = $("#tok").value; sessionStorage.setItem("wod_tok", TOKEN); start(); }
+async function start() {
+  clients = await api("/clients"); $("#login").classList.add("hide"); $("#appw").classList.remove("hide");
+  drawNav(); go("Overview");
+}
+function drawNav() {
+  $("#nav").innerHTML = `<div style="display:flex;gap:4px;width:100%;flex-wrap:wrap">${Object.keys(PILLARS).map(p=>`<button style="font-weight:700;${p===PIL?"background:#0f766e;color:#fff":""}" onclick="PIL='${p}';drawNav();go(Object.keys(PILLARS['${p}'])[0])">${p}</button>`).join("")}</div>
+   <div style="display:flex;gap:4px;width:100%;overflow-x:auto">${Object.keys(PILLARS[PIL]).map(t=>`<button onclick="go('${t}')">${t}</button>`).join("")}</div>`;
+}
+function go(t) { const pil = Object.keys(PILLARS).find(p => t in PILLARS[p]); if (pil && pil !== PIL) { PIL = pil; drawNav(); } $("#main").style.maxWidth = ""; [...document.querySelectorAll("nav button")].forEach(b => b.classList.toggle("on", b.textContent === t)); $("#main").innerHTML = "Loading…"; tabs[t](); }
+const opts = () => clients.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join("");
+
+async function overview() {
+  const s = await api("/stats");
+  let oc = "";
+  if (clients.length) { MC = MC || clients[0].id; const o = await api(`/clients/${MC}/outcomes?days=30`);
+    oc = `${clientPick("overview")}<div class="grid" style="margin:10px 0 14px">
+     <div class="stat" style="border-color:var(--t)"><b>${o.time.hours_saved_estimate}h</b><span>⏱️ Time saved (est., 30 days)</span></div>
+     <div class="stat" style="border-color:var(--t)"><b>${o.leads.total}</b><span>📈 New leads · ${o.leads.new_customers} new customers</span></div>
+     <div class="stat" style="border-color:var(--t)"><b>$${o.sales.online_payments.toLocaleString()}</b><span>💰 Online sales · ${o.sales.bookings} bookings</span></div></div>
+     <details class="card" style="margin-bottom:12px"><summary class="meta">How time saved is estimated</summary>${o.time.tasks.map(t=>`<div class="meta">${t.count} ${esc(t.task)} · ${t.minutes} min</div>`).join("")||"<div class='meta'>No automated tasks yet.</div>"}</details>`; }
+  $("#main").innerHTML = oc + `<div class="grid">${[["Clients",s.clients],["Drafts to approve",s.drafts_waiting],["Leads (7 days)",s.leads_7d],["Upcoming bookings",s.upcoming_bookings],["Monthly recurring","$"+s.mrr],["Intakes done",s.interviews_done]].map(([k,v])=>`<div class="stat"><b>${v}</b><span>${k}</span></div>`).join("")}</div>
+  <div class="card" style="margin-top:12px"><h4>Client intake link</h4>Send this to prospects: <code>${location.origin}/interview</code></div>`;
+}
+async function queueTab() {
+  const q = await api("/queue"); let h = "";
+  for (const [t, items] of Object.entries(q)) for (const x of items) h += `<div class="card"><h4>${esc(x.client)} · ${t.slice(0,-1)}</h4>
+    <div class="meta">${x.rating ? "★".repeat(x.rating) + " " + esc(x.author) + ": " + esc(x.text) : esc(x.topic || x.platform + " — " + x.goal)}</div>
+    <textarea id="d-${t}-${x.id}">${esc(x.draft)}</textarea>
+    <button class="p" onclick="decide('${t}',${x.id},'approved')">Approve</button><button class="s" onclick="copyD('${t}',${x.id})">Copy</button><button class="s" onclick="decide('${t}',${x.id},'posted')">Mark posted</button><button class="s" onclick="decide('${t}',${x.id},'rejected')">Reject</button></div>`;
+  $("#main").innerHTML = h || "<div class='card'>Nothing waiting. 🤙</div>";
+}
+async function decide(t, id, status) { await api(`/queue/${t}/${id}`, {status, draft: $(`#d-${t}-${id}`).value}); queueTab(); }
+function copyD(t, id) { navigator.clipboard.writeText($(`#d-${t}-${id}`).value); }
+function createTab() {
+  if (!clients.length) { $("#main").innerHTML = "<div class='card'>Add a client first.</div>"; return; }
+  $("#main").innerHTML = `
+  <div class="card"><h4>Review reply</h4><select id="rc">${opts()}</select><div class="row2"><input id="ra" placeholder="Reviewer name"><select id="rr">${[5,4,3,2,1].map(n=>`<option>${n}</option>`)}</select></div><textarea id="rt" placeholder="Paste the review"></textarea><button class="p" onclick="mk('rev')">Draft reply</button></div>
+  <div class="card"><h4>Google Business posts</h4><select id="pc">${opts()}</select><input id="pf" placeholder="Focus (optional), e.g. holiday special"><button class="p" onclick="mk('post')">Draft 3 posts</button></div>
+  <div class="card"><h4>AI ad campaign</h4><select id="ac">${opts()}</select><select id="ap"><option>Google Search</option><option>Facebook/Instagram</option><option>TikTok</option></select><input id="ag" placeholder="Goal, e.g. 20 more calls in December"><input id="ab" placeholder="Budget (optional)"><button class="p" onclick="mk('ad')">Create campaign</button></div>
+  <div id="out"></div>`;
+}
+async function mk(k) {
+  $("#out").innerHTML = "<div class='card'>Ergo is writing…</div>"; let r;
+  if (k === "rev") r = [await api(`/clients/${$("#rc").value}/reviews`, {author: $("#ra").value || "Customer", rating: +$("#rr").value, text: $("#rt").value})];
+  if (k === "post") r = await api(`/clients/${$("#pc").value}/posts`, {count: 3, focus: $("#pf").value});
+  if (k === "ad") r = [await api(`/clients/${$("#ac").value}/ads`, {platform: $("#ap").value, goal: $("#ag").value || "More customers", budget: $("#ab").value})];
+  $("#out").innerHTML = r.map(x => `<div class="card"><pre>${esc(x.draft)}</pre></div>`).join("") + "<div class='meta'>Saved to the Queue for approval.</div>";
+}
+async function clientsTab() {
+  clients = await api("/clients");
+  $("#main").innerHTML = clients.map(c => `<div class="card"><h4>${esc(c.name)}</h4><div class="meta">${esc(c.industry)} · ${esc(c.city)} · $${c.monthly_fee}/mo</div>
+    Widget code:<br><code>&lt;script src="${location.origin}/static/widget.js" data-key="${c.public_key}"&gt;&lt;/script&gt;</code><br>
+    <button class="s" onclick='editC(${c.id})'>Edit</button><button class="s" onclick="delC(${c.id})">Delete</button></div>`).join("") + form();
+}
+function form(c = {}) {
+  const f = ["name","industry","city","phone","website","tone","services","monthly_fee","slot_minutes"];
+  return `<div class="card" id="cf"><h4>${c.id ? "Edit" : "Add"} client</h4>${f.map(k=>`<input id="f-${k}" placeholder="${k.replace("_"," ")}" value="${esc(c[k] ?? "")}">`).join("")}
+  <textarea id="f-faq" placeholder="FAQ / notes the chatbot can use">${esc(c.faq)}</textarea>
+  <textarea id="f-hours" placeholder='Hours JSON'>${esc(c.hours || '{"mon":["09:00","17:00"],"tue":["09:00","17:00"],"wed":["09:00","17:00"],"thu":["09:00","17:00"],"fri":["09:00","17:00"]}')}</textarea>
+  <button class="p" onclick="saveC(${c.id || 0})">Save</button></div>`;
+}
+function editC(id) { $("#cf").outerHTML = form(clients.find(c => c.id === id)); $("#cf").scrollIntoView(); }
+async function saveC(id) {
+  const b = {}; ["name","industry","city","phone","website","tone","services","faq"].forEach(k => b[k] = $("#f-"+k).value);
+  b.monthly_fee = +$("#f-monthly_fee").value || 0; b.slot_minutes = +$("#f-slot_minutes").value || 60;
+  try { b.hours = JSON.parse($("#f-hours").value); } catch { return alert("Hours must be valid JSON"); }
+  await api(id ? `/clients/${id}` : "/clients", b, id ? "PUT" : "POST"); clientsTab();
+}
+async function delC(id) { if (confirm("Delete this client and all their data?")) { await api(`/clients/${id}`, null, "DELETE"); clientsTab(); } }
+async function leadsTab() {
+  const [l, b] = await Promise.all([api("/leads"), api("/bookings")]);
+  $("#main").innerHTML = `<h3>Bookings</h3><table><tr><th>When</th><th>Client</th><th>Customer</th><th>Service</th><th></th></tr>${b.map(x=>`<tr><td>${esc(x.start.replace("T"," "))}</td><td>${esc(x.client)}</td><td>${esc(x.name)}<br>${esc(x.contact)}</td><td>${esc(x.service)}</td><td>${x.status==="booked"?`<button class="s" onclick="cancelB(${x.id})">Cancel</button>`:x.status}</td></tr>`).join("")}</table>
+  <h3>Leads</h3><table><tr><th>Date</th><th>Client</th><th>Contact</th><th>Note</th><th>Source</th></tr>${l.map(x=>`<tr><td>${esc(x.created)}</td><td>${esc(x.client)}</td><td>${esc(x.name)} ${esc(x.contact)}</td><td>${esc(x.note)}</td><td>${esc(x.source)}</td></tr>`).join("")}</table>`;
+}
+async function cancelB(id) { await api(`/bookings/${id}/cancel`, {}); leadsTab(); }
+async function ivTab() {
+  const iv = await api("/interviews");
+  $("#main").innerHTML = iv.map(x => `<div class="card"><h4>Intake ${x.id} · ${x.status}</h4><div class="meta">${esc(x.created)}</div><pre>${esc(x.summary || JSON.parse(x.answers).map(a => a.q + "\n→ " + a.a).join("\n\n"))}</pre></div>`).join("") || "<div class='card'>No intakes yet.</div>";
+}
+async function moneyTab() {
+  const m = await api("/ledger");
+  $("#main").innerHTML = `<div class="grid">${[["Income",m.income],["Expenses",m.expenses],["Profit",m.profit],["GET set-aside (4.5%)",m.get_estimate_oahu_4_5pct],["Monthly recurring",m.monthly_recurring]].map(([k,v])=>`<div class="stat"><b>$${(+v).toFixed(2)}</b><span>${k}</span></div>`).join("")}</div>
+  <div class="card" style="margin-top:12px"><h4>Add entry</h4><div class="row2"><select id="lk"><option>income</option><option>expense</option></select><input id="la" type="number" step="0.01" placeholder="Amount"></div>
+  <select id="lc"><option value="">(no client)</option>${opts()}</select><input id="lcat" placeholder="Category (retainer, software, gas…)"><input id="lm" placeholder="Memo">
+  <button class="p" onclick="addL()">Add</button><button class="s" onclick="runInv()">Record this month's retainers</button></div>
+  <table><tr><th>Date</th><th>Type</th><th>Amount</th><th>Client</th><th>Memo</th></tr>${m.items.map(x=>`<tr><td>${x.date}</td><td>${x.kind}</td><td>$${x.amount}</td><td>${esc(x.client)}</td><td>${esc(x.category)} ${esc(x.memo)}</td></tr>`).join("")}</table>`;
+}
+async function addL() { await api("/ledger", {kind: $("#lk").value, amount: +$("#la").value, client_id: +$("#lc").value || null, category: $("#lcat").value, memo: $("#lm").value}); moneyTab(); }
+async function runInv() { const r = await api("/ledger/invoice-run", {}); alert(r.created + " retainers recorded"); moneyTab(); }
+async function auditTab() {
+  const a = await api("/audit");
+  $("#main").innerHTML = `<table><tr><th>Time</th><th>Action</th><th>Detail</th><th>IP</th></tr>${a.map(x=>`<tr><td>${x.created}</td><td>${esc(x.action)}</td><td>${esc(x.detail)}</td><td>${esc(x.ip)}</td></tr>`).join("")}</table>`;
+}
+async function jobsTab() {
+  const [jobs, emps] = await Promise.all([api("/jobs"), api("/employees")]);
+  const eo = emps.filter(e => e.active).map(e => `<option value="${e.id}">${esc(e.name)}</option>`).join("");
+  $("#main").innerHTML = `<div class="card"><h4>Dispatch a job</h4><input id="jt" placeholder="Job title (e.g. GBP photo shoot, camera install)">
+  <select id="jc"><option value="">(no client)</option>${opts()}</select><input id="ja" placeholder="Address (where to drive)">
+  <div class="row2"><input id="jd" type="date"><input id="js" type="time"></div><select id="je"><option value="">(unassigned)</option>${eo}</select>
+  <textarea id="jn" placeholder="Instructions for the crew"></textarea><button class="p" onclick="addJob()">Dispatch</button></div>
+  <table><tr><th>When</th><th>Job</th><th>Who</th><th>Where</th><th>Status</th></tr>${jobs.map(j=>`<tr><td>${esc(j.date)} ${esc(j.start_time)}</td><td>${esc(j.title)}<br><span class="meta">${esc(j.client)}</span></td><td>${esc(j.employee)||"—"}</td><td>${j.address?`<a href="${j.directions}" target="_blank">${esc(j.address)}</a>`:""}</td>
+  <td><select onchange="jobStat(${j.id},this.value)">${["scheduled","in_progress","done","cancelled"].map(s=>`<option ${s===j.status?"selected":""}>${s}</option>`)}</select></td></tr>`).join("")}</table>`;
+}
+async function addJob() { await api("/jobs", {title: $("#jt").value, client_id: +$("#jc").value || null, address: $("#ja").value, date: $("#jd").value, start_time: $("#js").value, employee_id: +$("#je").value || null, notes: $("#jn").value}); jobsTab(); }
+async function jobStat(id, status) { await api(`/jobs/${id}/status`, {status}); }
+async function crewTab() {
+  const [emps, ts] = await Promise.all([api("/employees"), api("/timesheets")]);
+  $("#main").innerHTML = `<div class="card"><h4>Crew app link</h4>Employees open this on their phone (Add to Home Screen): <code>${location.origin}/crew</code></div>
+  <div class="grid">${emps.map(e=>`<div class="stat"><b style="font-size:16px">${esc(e.name)}</b><span>${e.on_clock?"🟢 On clock since "+esc(e.on_clock.clock_in.slice(11,16))+(e.on_clock.title?" · "+esc(e.on_clock.title):""):e.active?"⚪ Off clock":"Inactive"}</span>
+  ${e.active?`<br><button class="s" onclick="deact(${e.id})">Deactivate</button>`:""}</div>`).join("")}</div>
+  <div class="card" style="margin-top:12px"><h4>Add employee</h4><input id="en" placeholder="Name"><input id="ep" placeholder="Phone"><div class="row2"><input id="epin" placeholder="PIN (4-8 digits)" inputmode="numeric"><input id="er" type="number" step="0.25" placeholder="Hourly rate $"></div><button class="p" onclick="addEmp()">Add</button></div>
+  <h3>Hours this month</h3><div class="grid">${Object.entries(ts.totals).map(([n,t])=>`<div class="stat"><b>${t.hours}h</b><span>${esc(n)} · $${t.pay}</span></div>`).join("")||"<div class='meta'>No hours yet</div>"}</div>
+  <table style="margin-top:10px"><tr><th>Who</th><th>In</th><th>Out</th><th>Hours</th><th>Job</th><th>GPS</th></tr>${ts.entries.map(r=>`<tr><td>${esc(r.name)}</td><td>${esc(r.clock_in)}</td><td>${esc(r.clock_out)||"🟢"}</td><td>${r.hours}</td><td>${esc(r.title)}</td><td>${r.map_in?`<a href="${r.map_in}" target="_blank">clock-in spot</a>`:"—"}</td></tr>`).join("")}</table>`;
+}
+async function addEmp() { await api("/employees", {name: $("#en").value, phone: $("#ep").value, pin: $("#epin").value, hourly_rate: +$("#er").value || 0}); crewTab(); }
+async function deact(id) { if (confirm("Deactivate this employee?")) { await api(`/employees/${id}/deactivate`, {}); crewTab(); } }
+async function finderTab() {
+  const ps = await api("/finder");
+  $("#main").innerHTML = `<div class="card"><h4>Find businesses that need WOD</h4><input id="fq" value="restaurants in Kapolei HI"><button class="p" onclick="findP()">Search Google</button>
+  <div class="meta">Try: auto repair Waianae · landscaping Ewa Beach · food trucks Kapolei · salons Makakilo. Highest score = most need.</div></div>
+  ${ps.map(p=>`<div class="card"><h4>${esc(p.name)} <span style="color:var(--t)">· score ${p.score}</span></h4><div class="meta">${esc(p.address)} · ${p.rating??"no"}★ (${p.reviews}) · ${esc(p.phone)} ${p.website?`· <a href="${esc(p.website)}" target="_blank">site</a>`:"· no website"}</div>
+  <div class="meta">Gaps: ${esc(p.reasons)}</div>${p.pitch?`<pre>${esc(p.pitch)}</pre>`:""}
+  <a class="s" style="text-decoration:none;display:inline-block" href="${esc(p.maps_url)}" target="_blank">Maps</a><button class="s" onclick="pitchP(${p.id})">${p.pitch?"Rewrite":"Write"} pitch</button>
+  <select onchange="pStat(${p.id},this.value)" style="width:auto">${["new","contacted","interested","client","not a fit"].map(s=>`<option ${s===p.status?"selected":""}>${s}</option>`)}</select></div>`).join("")}`;
+}
+async function findP() { $("#main").insertAdjacentHTML("afterbegin","<div class='card'>Searching…</div>"); const r = await api("/finder/search", {query: $("#fq").value}); alert(`Found ${r.found}, ${r.new} new`); finderTab(); }
+async function pitchP(id) { await api(`/finder/${id}/pitch`, {}); finderTab(); }
+async function pStat(id, status) { await api(`/finder/${id}/status`, {status}); }
+let MC = null, MSUB = "Scripts", SCR_T;
+async function scrTab() {
+  clearTimeout(SCR_T);
+  if (!clients.length) { $("#main").innerHTML = "<div class='card'>Add a client first.</div>"; return; }
+  const pick = clientPick("scrTab"), [sc, wl] = await Promise.all([api(`/clients/${MC}/screens`), api(`/clients/${MC}/waitlist`)]);
+  $("#main").innerHTML = pick + `<div class="card"><h4>TV screens</h4><div class="meta">Open on the box's TV (the installer can start it automatically), or any smart TV browser.</div>
+  <p><b>Shop TV</b> (customers see it): <a href="${esc(sc.shop)}" target="_blank">open</a><br><code>${esc(sc.local_shop)}</code></p>
+  <p><b>Staff board</b> (back room only, shows private info): <a href="${esc(sc.staff)}" target="_blank">open</a></p>
+  <input id="tm" maxlength="200" placeholder="Big message on the TV, e.g. Lau lau Fridays are back!" value="${esc(sc.tv_message)}">
+  <label><input type="checkbox" id="wo" style="width:auto" ${sc.waitlist_on?"checked":""}> Waitlist open (QR on the TV + <code>${esc(sc.waitlist_join)}</code>)</label><br>
+  <button class="p" onclick="saveScr()">Save</button><button class="s" onclick="newTok()">New private TV link</button></div>
+  <div class="card"><h4>Waitlist right now</h4>${wl.filter(w=>["waiting","notified"].includes(w.status)).map(w=>`<div class="row2" style="align-items:center;border-bottom:1px solid var(--b);padding:6px 0">
+   <div><b>#${w.number} ${esc(w.name)}</b> · party of ${w.party}<div class="meta">${w.status==="notified"?"called "+esc((w.notified_at||"").slice(11,16)):"waiting since "+esc(w.created.slice(11,16))} ${w.sms_ok?"· 📱 text on":""}</div></div>
+   <div><button class="p" onclick="wlAct(${w.id},'notify')">${w.status==="notified"?"Call again":"Call"}</button><button class="s" onclick="wlAct(${w.id},'seat')">Seated</button><button class="s" onclick="wlAct(${w.id},'remove')">✕</button></div></div>`).join("")||"<div class='meta'>No one waiting.</div>"}</div>`;
+  SCR_T = setTimeout(() => { if (document.querySelector("nav button.on")?.textContent === "Screens") scrTab(); }, 15000);
+}
+async function emTab() {
+  if (!clients.length) { $("#main").innerHTML = "<div class='card'>Add a client first.</div>"; return; }
+  const pick = clientPick("emTab"), em = await api(`/clients/${MC}/emergency`);
+  $("#main").innerHTML = pick + `<div class="card" style="${em.on?"background:#fee2e2;border-color:#b91c1c":""}"><h4>⚠️ Emergency mode ${em.on?`<span style="color:#b91c1c">ON${em.by==="auto"?" (auto)":""} since ${esc((em.since||"").slice(11))}</span>`:"off"}</h4>
+   <div class="meta">Official NWS alerts here: ${em.alerts.length?em.alerts.map(a=>`<b>${esc(a.event)}</b>`).join(", "):"none"} · last checked ${esc(em.checked||"never")} <button class="s" onclick="emCheck()">Check now</button></div>
+   <input id="emm" maxlength="300" placeholder="Message, e.g. Tsunami Warning: we're closed. Head to high ground." value="${esc(em.message)}">
+   ${em.on?`<button class="p" onclick="emMode(false)">Turn OFF</button>`:`<button class="p" style="background:#b91c1c;border-color:#b91c1c" onclick="emMode(true)">Turn ON emergency mode</button>`}<button class="s" onclick="emText()">Text crew now</button>${em.gbp_note?`<div class="meta">${esc(em.gbp_note)}</div>`:""}
+   ${em.on?`<div style="margin-top:8px">${em.crew.map(c=>`<span class="s" style="display:inline-block;margin:2px">${c.status==="safe"?"✅":c.status==="help"?"🆘":"❔"} ${esc(c.name)} ${esc(c.at)} ${esc(c.note)}</span>`).join("")}</div>`:""}
+   <details style="margin-top:8px"><summary class="meta">Emergency plan settings</summary>
+   <input id="ema" placeholder="Assembly point, e.g. Kapolei Hale parking lot (above tsunami zone)" value="${esc(em.assembly_point)}"><input id="ems" placeholder="Nearest shelter / evacuation info" value="${esc(em.shelter_info)}">
+   <textarea id="emc" placeholder="Emergency contacts (owner, manager, landlord, insurance)">${esc(em.contacts)}</textarea>
+   <div class="row2"><input id="emlat" placeholder="Latitude, e.g. 21.3350" value="${em.lat??""}"><input id="emlng" placeholder="Longitude, e.g. -158.0800" value="${em.lng??""}"></div>
+   <label><input type="checkbox" id="emauto" style="width:auto" ${em.auto?"checked":""}> Turn on automatically for tsunami, hurricane, tropical storm and flash flood WARNINGS</label><br>
+   <label><input type="checkbox" id="emnc" style="width:auto" ${em.notify_crew?"checked":""}> Text opted-in crew automatically when it turns on</label><br>
+   <label><input type="checkbox" id="emg" style="width:auto" ${em.gbp?"checked":""}> Also mark Google Business Profile "Temporarily closed" (and reopen after)</label><br>
+   <button class="s" onclick="emSave()">Save plan</button><div class="meta">Crew opt in to texts from their crew app. Location makes alerts exact: right-click the shop in Google Maps to copy it.</div></details></div>`;
+}
+async function kbTab() {
+  if (!clients.length) { $("#main").innerHTML = "<div class='card'>Add a client first.</div>"; return; }
+  const pick = clientPick("kbTab"), docs = await api(`/clients/${MC}/kb`);
+  $("#main").innerHTML = pick + `<div class="card"><h4>📚 Knowledge</h4><div class="meta">Upload menus, price lists, manuals, policies, past Q&amp;A. The website chat and phone receptionist answer from <b>public</b> docs; <b>staff</b> docs are only for staff questions (voice or below).</div>
+  <div class="row2"><input type="file" id="kf" accept=".pdf,.docx,.txt,.md,.csv,.html"><select id="ka"><option value="public">Public (customers can be told)</option><option value="staff">Staff only</option></select></div>
+  <button class="p" onclick="kbUp()">Upload</button>
+  <details><summary class="meta">…or paste text</summary><input id="kn" placeholder="Name, e.g. FAQ"><textarea id="kt" placeholder="Paste text"></textarea><button class="s" onclick="kbPaste()">Add</button></details></div>
+  <div class="card"><h4>Test it</h4><input id="kq" placeholder="Ask like a customer would, e.g. How much is a ceramic coating?"><label><input type="checkbox" id="ks" style="width:auto"> Include staff docs</label><br><button class="p" onclick="kbAsk()">Ask</button><div id="kans" style="margin-top:8px"></div></div>
+  <div class="card"><h4>Documents (${docs.length})</h4>${docs.map(d=>`<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--b);padding:6px 0"><span>📄 ${esc(d.name)} <span class="meta">· ${d.audience} · ${Math.round(d.chars/1000)}k chars</span></span><button class="s" onclick="kbDel(${d.id})">✕</button></div>`).join("")||"<div class='meta'>None yet.</div>"}</div>`;
+}
+async function phoneTab() {
+  if (!clients.length) { $("#main").innerHTML = "<div class='card'>Add a client first.</div>"; return; }
+  const pick = clientPick("phoneTab"), v = await api(`/clients/${MC}/voice`);
+  $("#main").innerHTML = pick + `<div class="card"><h4>📞 AI receptionist ${v.voice_on?"🟢 on":"⚪ off"}</h4><div class="meta">Answers missed calls, answers questions from Knowledge, books appointments, takes messages. ${v.twilio_ready?"":"⚠️ Add Twilio keys to .env first."}</div>
+  <label><input type="checkbox" id="von" style="width:auto" ${v.voice_on?"checked":""}> Receptionist on</label>
+  <div class="row2"><input id="vnum" placeholder="Twilio number, e.g. 808-555-0100" value="${esc(v.voice_number||"")}"><input id="vfwd" placeholder="Owner's cell (rings first, gets alerts)" value="${esc(v.voice_forward||"")}"></div>
+  <label class="meta">Ring the owner first for <input id="vring" type="number" min="0" max="40" style="width:70px;display:inline" value="${v.voice_ring??15}"> seconds (0 = AI answers right away)</label>
+  <textarea id="vgr" placeholder="${esc(v.default_greeting)}">${esc(v.voice_greeting||"")}</textarea>
+  <select id="vvo">${["Polly.Joanna-Neural","Polly.Matthew-Neural","Polly.Ruth-Neural","Polly.Stephen-Neural"].map(x=>`<option ${x===v.voice_voice?"selected":""}>${x}</option>`).join("")}</select>
+  <label><input type="checkbox" id="vtb" style="width:auto" ${v.voice_textback?"checked":""}> Text back callers who hang up without speaking ("Sorry we missed your call")</label><br>
+  <button class="p" onclick="saveVoice()">Save</button>
+  <details style="margin-top:8px"><summary class="meta">Twilio setup</summary><ol class="meta"><li>Buy a local 808 number in Twilio (voice-capable).</li><li>Phone Numbers → that number → <b>A call comes in</b>: Webhook <code>${esc(v.webhook)}</code> (POST).</li><li><b>Call status changes</b>: <code>${esc(v.status_webhook)}</code></li><li>Either give customers this number, or set the business line to <b>forward unanswered calls</b> to it (ask the phone carrier: "conditional call forwarding").</li></ol></details></div>
+  <div class="card"><h4>Call log</h4>${v.calls.map(x=>`<div style="border-bottom:1px solid var(--b);padding:6px 0"><b>${esc(x.caller)}</b> <span class="meta">${esc(x.started)} · ${esc(x.outcome)}</span><div class="meta">${esc(x.summary||"")}</div><button class="s" onclick="showCall(${x.id})">Transcript</button><div id="call${x.id}"></div></div>`).join("")||"<div class='meta'>No calls yet.</div>"}</div>`;
+}
+async function saveVoice() { await api(`/clients/${MC}/voice`, {voice_on: $("#von").checked, voice_number: $("#vnum").value, voice_forward: $("#vfwd").value, voice_ring: +$("#vring").value || 0, voice_greeting: $("#vgr").value, voice_voice: $("#vvo").value, voice_textback: $("#vtb").checked}, "PUT"); alert("Saved"); phoneTab(); }
+async function showCall(id) { const r = await api(`/calls/${id}`); $("#call"+id).innerHTML = r.transcript.map(t=>`<div class="meta"><b>${t.who==="ai"?"🤖":"🗣"}</b> ${esc(t.text)}</div>`).join(""); }
+async function kbUp() { const f = $("#kf").files[0]; if (!f) return alert("Pick a file"); const fd = new FormData(); fd.append("file", f); fd.append("audience", $("#ka").value);
+  const r = await fetch(`/api/clients/${MC}/kb/upload`, {method: "POST", headers: {Authorization: "Bearer " + TOKEN}, body: fd}); const d = await r.json(); if (!r.ok) return alert(d.detail); alert(`Added ${d.name} (${d.passages} passages)`); kbTab(); }
+async function kbPaste() { await api(`/clients/${MC}/kb/text`, {name: $("#kn").value || "Notes", text: $("#kt").value, audience: $("#ka").value}); kbTab(); }
+async function kbAsk() { $("#kans").textContent = "…"; const r = await api(`/clients/${MC}/kb/ask`, {question: $("#kq").value, staff: $("#ks").checked}); $("#kans").innerHTML = `<b>${esc(r.answer)}</b><div class="meta">Sources: ${esc(r.sources.join(", ")||"none")}</div>`; }
+async function kbDel(id) { if (confirm("Remove this document?")) { await api(`/kb/${id}`, null, "DELETE"); kbTab(); } }
+const chk = x => x.ok === null ? "☐" : x.ok ? "✅" : "⚠️";
+async function secTab() {
+  const p = await api("/protection");
+  $("#main").innerHTML = `<div class="card"><h4>Continuity &amp; security · ${p.score}%</h4><div class="meta">Checked live on this box. ☐ = check by hand.</div>
+  ${p.checks.map(x=>`<div style="padding:8px 0;border-bottom:1px solid var(--b)">${chk(x)} <b>${esc(x.item)}</b><div class="meta">${esc(x.note)}</div></div>`).join("")}</div>`;
+}
+async function legalTab() {
+  if (!clients.length) { $("#main").innerHTML = "<div class='card'>Add a client first.</div>"; return; }
+  const pick = clientPick("legalTab"), [tp, docs, emps] = await Promise.all([api("/legal/templates"), api(`/clients/${MC}/legal`), api("/employees")]);
+  $("#main").innerHTML = pick + `<div class="card"><h4>New agreement</h4><div class="meta">Templates fill in from this client's info. ⚖️ Starting points, not legal advice. Have a Hawaii attorney review them.</div>
+  <select id="lt">${tp.map(t=>`<option value="${t.key}">${esc(t.title)} · ${esc(t.audience)}</option>`).join("")}</select>
+  <div class="row2"><input id="ln" placeholder="Signer name"><input id="le" placeholder="Signer email (optional)"></div>
+  <select id="lemp"><option value="">(or pick an employee)</option>${emps.filter(e=>e.active).map(e=>`<option value="${e.id}">${esc(e.name)}</option>`).join("")}</select>
+  <input id="lf" placeholder='Extra fields (optional), e.g. setup_fee=400; activity=Snorkel tour; subject=2019 Tacoma'>
+  <button class="p" onclick="mkDoc()">Create</button></div>` +
+  docs.map(d=>`<div class="card"><h4>${esc(d.title)} <span class="meta">· ${esc(d.signer_name||"")} · ${d.status}${d.signed?" "+esc(d.signed):""}</span></h4>
+   <button class="s" onclick="openDoc(${d.id})">Open</button>${!d.public&&d.status!=="signed"?`<button class="p" onclick="sendDoc(${d.id})">Get signing link</button>`:""}
+   ${d.public?`<span class="meta"> Live on their website footer</span>`:""}<div id="doc${d.id}"></div></div>`).join("");
+}
+async function mkDoc() {
+  const fields = {}; $("#lf").value.split(";").forEach(kv => { const [k, ...v] = kv.split("="); if (k && v.length) fields[k.trim()] = v.join("=").trim(); });
+  await api(`/clients/${MC}/legal`, {template: $("#lt").value, signer_name: $("#ln").value, signer_email: $("#le").value, employee_id: +$("#lemp").value || null, fields}); legalTab();
+}
+async function openDoc(id) { const d = await api(`/legal/${id}`);
+  $("#doc"+id).innerHTML = d.status === "signed" ? `<pre style="background:#f8fafc;padding:10px;border-radius:8px">${esc(d.body)}</pre>${d.signatures.map(s=>`<div class="meta">✅ ${esc(s.typed_name)} · ${esc(s.signed)} · IP ${esc(s.ip)}<br>SHA-256 ${esc(s.sha256)}</div>`).join("")}`
+   : `<textarea id="db${id}" style="min-height:260px">${esc(d.body)}</textarea><button class="s" onclick="saveDoc(${id})">Save changes</button>`; }
+async function saveDoc(id) { await api(`/legal/${id}`, {body: $("#db"+id).value}, "PUT"); alert("Saved"); }
+async function sendDoc(id) { const r = await api(`/legal/${id}/send`, {}); try { await navigator.clipboard.writeText(r.url); } catch (e) {} prompt(r.emailed ? "Emailed. Signing link (copied):" : "Signing link (copied). Text or email it:", r.url); legalTab(); }
+async function compTab() {
+  if (!clients.length) { $("#main").innerHTML = "<div class='card'>Add a client first.</div>"; return; }
+  const pick = clientPick("compTab"), c = await api(`/clients/${MC}/compliance`);
+  $("#main").innerHTML = pick + `<div class="card"><h4>Compliance · ${c.score}%</h4>${c.checks.map(x=>`<div style="padding:8px 0;border-bottom:1px solid var(--b)">${chk(x)} <b>${esc(x.item)}</b>${x.ok?"":`<div class="meta">${esc(x.fix)}</div>`}</div>`).join("")}
+  <div class="meta" style="margin-top:8px">${esc(c.disclaimer)}</div></div>`;
+}
+async function emMode(on) { if (on && !confirm("Turn on emergency mode? The TV and website switch to the emergency notice.")) return; await api(`/clients/${MC}/emergency/mode`, {on, message: $("#emm").value}); emTab(); }
+async function emText() { if (!confirm("Text every crew member who opted in?")) return; const r = await api(`/clients/${MC}/emergency/notify-crew`, {on: true, message: $("#emm").value}); alert(r.sent + " texts sent"); }
+async function emCheck() { await api("/emergency/check-now", {}); emTab(); }
+async function emSave() { await api(`/clients/${MC}/emergency`, {assembly_point: $("#ema").value, shelter_info: $("#ems").value, emergency_contacts: $("#emc").value, emergency_auto: $("#emauto").checked, emergency_notify_crew: $("#emnc").checked, emergency_gbp: $("#emg").checked, lat: $("#emlat").value ? +$("#emlat").value : null, lng: $("#emlng").value ? +$("#emlng").value : null}, "PUT").then(()=>alert("Saved")).catch(()=>{}); emTab(); }
+async function saveScr() { await api(`/clients/${MC}/screens`, {tv_message: $("#tm").value, waitlist_on: $("#wo").checked}, "PUT"); alert("Saved. The TV updates within a minute"); scrTab(); }
+async function newTok() { if (confirm("Make a new private TV link? The old one stops working, so update the TV after.")) { await api(`/clients/${MC}/screens/new-token`, {}); scrTab(); } }
+async function wlAct(id, a) { const r = await api(`/waitlist/${id}/${a}`, {}); if (a === "notify") alert(r.texted ? "Texted them" : "Called on the TV (no text: they didn't opt in)"); scrTab(); }
+function clientPick(fn) { MC = MC || clients[0].id; return `<select onchange="MC=+this.value;${fn}()">${clients.map(c=>`<option value="${c.id}" ${c.id===MC?"selected":""}>${esc(c.name)}</option>`).join("")}</select>`; }
+async function siteTab() { $("#main").style.maxWidth = "";
+  if (!clients.length) { $("#main").innerHTML = "<div class='card'>Add a client first.</div>"; return; }
+  const pick = clientPick("siteTab"), ss = await api(`/clients/${MC}/sites`), key = clients.find(c=>c.id===MC).public_key;
+  const hs = await api(`/clients/${MC}/hosting`);
+  $("#main").innerHTML = pick + `<div class="card"><h4>Hosting</h4>
+  <div class="meta">${hs.domain?`🟢 <b>${esc(hs.domain)}</b> serves the live site from this box`:"No custom domain yet. The live site is at <code>"+esc(location.origin+hs.box_url)+"</code>"}${hs.netlify_url?` · Netlify: <a href="${esc(hs.netlify_url)}" target="_blank">${esc(hs.netlify_url)}</a>`:""}</div>
+  <div class="row2"><input id="hd" placeholder="kaloandco.com" value="${esc(hs.domain||"")}"><input id="hf" type="number" step="1" placeholder="Hosting $/mo you charge" value="${hs.hosting_fee||""}"></div>
+  <button class="s" onclick="saveDom()">Save domain</button><details><summary class="meta">How to point a domain here</summary><ol class="meta">${hs.steps.map(x=>`<li>${esc(x)}</li>`).join("")}</ol></details></div>
+  <div class="card"><h4>AI website maker</h4><div class="meta">Ergo writes the copy from this client's info; the template handles design, local SEO, chat, booking, sign-up and pay buttons.</div>
+  <select id="wst"><option value="island">Island (teal + coral)</option><option value="sunset">Sunset (warm)</option><option value="clean">Clean (black + blue)</option><option value="bold">Bold (navy + yellow)</option></select>
+  <textarea id="wn" placeholder="Anything to include: specials, story, service area, photos to describe…"></textarea>
+  <label><input type="checkbox" id="wi" checked style="width:auto"> Generate an AI hero photo</label><br><button class="p" onclick="mkSite(this)">Build website</button></div>` +
+  ss.map(s=>`<div class="card"><h4>Version ${s.version} ${s.published?"· 🟢 live":""}</h4><div class="meta">${esc(s.content.seo_title)}</div>
+  <details><summary class="meta">Advanced: raw content</summary><textarea id="wc${s.id}" style="min-height:160px;font-family:monospace;font-size:12px">${esc(JSON.stringify(s.content,null,2))}</textarea></details>
+  <button class="p" onclick="editSite(${s.id})">✏️ Edit visually</button><button class="s" onclick="saveSite(${s.id})">Save JSON</button><button class="s" onclick="prevSite(${s.id})">Preview</button><button class="p" onclick="pubSite(${s.id})">Publish</button><button class="s" onclick="dlSite(${s.id})">Download HTML</button><button class="s" onclick="netlify(${s.id})">Deploy to Netlify</button>
+  ${s.published?`<div class="meta">Live at <code>${location.origin}/site/${key}</code></div>`:""}<div id="pv${s.id}"></div></div>`).join("");
+}
+async function saveDom() { await api(`/clients/${MC}/domain`, {domain: $("#hd").value, hosting_fee: +$("#hf").value || 0}, "PUT"); siteTab(); }
+let ED = null, EDT;
+async function editSite(id) {
+  const ss = await api(`/clients/${MC}/sites`), meta = await api("/site-sections"); const s = ss.find(x => x.id === id);
+  ED = {id, c: JSON.parse(JSON.stringify(s.content)), meta}; ED.c.sections = ED.c.sections || meta.order.slice(); ED.c.hidden = ED.c.hidden || [];
+  ["services","why_us","faq","service_area"].forEach(k => ED.c[k] = ED.c[k] || []);
+  $("#main").innerHTML = `<div class="row" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"><button class="s" onclick="siteTab()">← Back</button><button class="p" onclick="edSave()">Save</button><button class="p" onclick="edSave(true)">Save &amp; publish</button><button class="s" onclick="edCopy()">Save as new version</button><span class="meta" id="edst"></span></div>
+  <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:12px" id="edg"><div id="edf"></div><div style="position:sticky;top:8px;align-self:start"><iframe id="edp" sandbox="allow-scripts" style="width:100%;height:85vh;border:1px solid var(--b);border-radius:12px;background:#fff"></iframe></div></div>
+  <style>@media(max-width:820px){#edg{grid-template-columns:1fr!important}#edp{height:70vh!important}}.ef{position:relative}.ai{position:absolute;right:6px;top:4px;border:0;background:none;cursor:pointer;font-size:16px}</style>`;
+  $("#main").style.maxWidth = "1400px"; edForm(); edPreview();
+}
+const F = (k, label, area) => `<div class="ef"><label class="meta">${label}</label><button class="ai" title="AI rewrite" onclick="edAI('${k}')">✨</button>${area?`<textarea data-k="${k}">${esc(ED.c[k]||"")}</textarea>`:`<input data-k="${k}" value="${esc(ED.c[k]||"")}">`}</div>`;
+function edForm() {
+  const c = ED.c, m = ED.meta;
+  $("#edf").innerHTML = `<div class="card" style="margin-top:0"><h4>Look</h4><select data-k="style">${m.styles.map(x=>`<option ${x===c.style?"selected":""}>${x}</option>`).join("")}</select>
+   <label class="meta">Hero photo</label>${c.hero_image?`<img src="${esc(c.hero_image)}" style="width:100%;max-height:140px;object-fit:cover;border-radius:10px">`:""}
+   <div class="row" style="display:flex;gap:6px"><label class="s" style="cursor:pointer">Upload photo<input type="file" accept="image/*" style="display:none" onchange="edHero(this)"></label><button class="s" onclick="edHeroAI()">AI photo</button></div></div>
+  <div class="card"><h4>Top of page</h4>${F("headline","Headline")}${F("subhead","Subheadline",1)}${F("cta","Button text")}</div>
+  <div class="card"><h4>Sections <span class="meta">(order + show/hide)</span></h4>${c.sections.map((k,i)=>`<div style="display:flex;align-items:center;gap:6px;padding:4px 0"><input type="checkbox" style="width:auto;margin:0" ${c.hidden.includes(k)?"":"checked"} onchange="edHide('${k}',this.checked)"><span style="flex:1">${esc(m.labels[k]||k)}</span><button class="s" onclick="edMove(${i},-1)">↑</button><button class="s" onclick="edMove(${i},1)">↓</button></div>`).join("")}</div>
+  <div class="card"><h4>Services</h4>${c.services.map((x,i)=>`<div style="border-bottom:1px solid var(--b);padding:6px 0"><input data-l="services.${i}.name" value="${esc(x.name)}" placeholder="Name"><textarea data-l="services.${i}.description" style="min-height:50px" placeholder="Description">${esc(x.description)}</textarea><input data-l="services.${i}.price" value="${esc(x.price||"")}" placeholder="Price (only if real)"><button class="s" onclick="edDel('services',${i})">Remove</button></div>`).join("")}<button class="s" onclick="edAdd('services',{name:'New service',description:'',price:''})">+ Add service</button></div>
+  <div class="card"><h4>Why us + about</h4>${c.why_us.map((x,i)=>`<div style="display:flex;gap:6px"><input data-l="why_us.${i}" value="${esc(x)}"><button class="s" onclick="edDel('why_us',${i})">✕</button></div>`).join("")}<button class="s" onclick="edAdd('why_us','')">+ Add point</button>${F("about","About (one paragraph per line)",1)}</div>
+  <div class="card"><h4>Questions</h4>${c.faq.map((x,i)=>`<div style="border-bottom:1px solid var(--b);padding:6px 0"><input data-l="faq.${i}.q" value="${esc(x.q)}" placeholder="Question"><textarea data-l="faq.${i}.a" style="min-height:50px" placeholder="Answer">${esc(x.a)}</textarea><button class="s" onclick="edDel('faq',${i})">Remove</button></div>`).join("")}<button class="s" onclick="edAdd('faq',{q:'',a:''})">+ Add question</button></div>
+  <div class="card"><h4>Google (SEO)</h4>${F("seo_title","Page title (under 60 characters)")}${F("meta_description","Search description (under 155)",1)}<label class="meta">Service area (comma separated)</label><input data-k="service_area" value="${esc(c.service_area.join(", "))}"></div>`;
+  $("#edf").querySelectorAll("[data-k]").forEach(el => el.oninput = el.onchange = () => { const k = el.dataset.k; ED.c[k] = k === "service_area" ? el.value.split(",").map(x => x.trim()).filter(Boolean) : el.value; edPreview(); });
+  $("#edf").querySelectorAll("[data-l]").forEach(el => el.oninput = () => { const p = el.dataset.l.split("."); let o = ED.c[p[0]]; if (p.length === 2) o[+p[1]] = el.value; else o[+p[1]][p[2]] = el.value; edPreview(); });
+}
+function edPreview() { clearTimeout(EDT); $("#edst").textContent = "unsaved"; EDT = setTimeout(async () => {
+  const r = await fetch("/api/sites/preview-content", {method: "POST", headers: {Authorization: "Bearer " + TOKEN, "Content-Type": "application/json"}, body: JSON.stringify({client_id: MC, content: ED.c})});
+  $("#edp").srcdoc = await r.text(); }, 500); }
+function edMove(i, d) { const a = ED.c.sections, j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; edForm(); edPreview(); }
+function edHide(k, on) { ED.c.hidden = on ? ED.c.hidden.filter(x => x !== k) : [...ED.c.hidden, k]; edPreview(); }
+function edAdd(k, v) { ED.c[k].push(v); edForm(); edPreview(); }
+function edDel(k, i) { ED.c[k].splice(i, 1); edForm(); edPreview(); }
+async function edAI(k) { const ins = prompt("How should AI rewrite it? (e.g. punchier, more local, shorter)", "punchier and more local"); if (!ins) return;
+  const r = await api(`/sites/${ED.id}/rewrite`, {field: k, text: ED.c[k] || "", instruction: ins}); ED.c[k] = r.text; edForm(); edPreview(); }
+async function edHero(inp) { const fd = new FormData(); fd.append("file", inp.files[0]); const r = await fetch(`/api/sites/${ED.id}/hero`, {method: "POST", headers: {Authorization: "Bearer " + TOKEN}, body: fd}); const d = await r.json(); if (!r.ok) return alert(d.detail); ED.c.hero_image = d.hero_image; edForm(); edPreview(); }
+async function edHeroAI() { const p = prompt("Describe the photo (no text in it)", ED.c.hero_image_prompt || ""); if (p === null) return; $("#edst").textContent = "making photo…"; const d = await api(`/sites/${ED.id}/hero`, {prompt: p}); ED.c.hero_image = d.hero_image; edForm(); edPreview(); }
+async function edSave(pub) { await api(`/sites/${ED.id}`, {content: ED.c}, "PUT"); if (pub) await api(`/sites/${ED.id}/publish`, {}); $("#edst").textContent = pub ? "saved & live ✅" : "saved ✅"; }
+async function edCopy() { const n = await api(`/sites/${ED.id}/copy`, {}); await api(`/sites/${n.id}`, {content: ED.c}, "PUT"); ED.id = n.id; $("#edst").textContent = "saved as version " + n.version; }
+async function netlify(id) { const r = await api(`/sites/${id}/netlify`, {}).catch(()=>null); if (r) alert("Live on Netlify: " + r.url); siteTab(); }
+async function mkSite(b) { b.disabled = true; b.textContent = "Building…"; await api(`/clients/${MC}/site`, {style: $("#wst").value, notes: $("#wn").value, hero_image: $("#wi").checked}).catch(()=>{}); siteTab(); }
+async function saveSite(id) { let c; try { c = JSON.parse($("#wc"+id).value); } catch { return alert("That's not valid JSON. Check quotes and commas"); } await api(`/sites/${id}`, {content: c}, "PUT"); alert("Saved"); }
+async function prevSite(id) { const r = await fetch(`/api/sites/${id}/preview`, {headers: {Authorization: "Bearer " + TOKEN}}); const f = document.createElement("iframe"); f.sandbox = "allow-scripts"; f.style.cssText = "width:100%;height:640px;border:1px solid var(--b);border-radius:12px;margin-top:8px"; f.srcdoc = await r.text(); $("#pv"+id).replaceChildren(f); }
+async function pubSite(id) { await api(`/sites/${id}/publish`, {}); siteTab(); }
+async function dlSite(id) { const r = await fetch(`/api/sites/${id}/download`, {headers: {Authorization: "Bearer " + TOKEN}}); if (!r.ok) return alert((await r.json()).detail); const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob()); a.download = "index.html"; a.click(); }
+async function payTab() {
+  if (!clients.length) { $("#main").innerHTML = "<div class='card'>Add a client first.</div>"; return; }
+  const pick = clientPick("payTab"), [items, st] = await Promise.all([api(`/clients/${MC}/stripe/items`), api(`/clients/${MC}/stripe/settings`)]);
+  const $$ = v => v == null ? "" : (v/100).toFixed(2);
+  $("#main").innerHTML = pick + `<div class="card"><h4>1 · Connect this business's Stripe</h4><div class="meta">Money goes straight to their account. Use a restricted key (Products, Prices, Payment Links: write).</div>
+  <input id="sk" placeholder="rk_live_… or sk_live_…" value="${esc(st.stripe_key)}"><input id="sw" placeholder="Webhook signing secret (whsec_…)" value="${esc(st.stripe_webhook_secret)}">
+  <div class="meta">In Stripe → Developers → Webhooks, add <code>${esc(st.webhook_url)}</code> with event <code>checkout.session.completed</code>.</div><button class="s" onclick="saveSk()">Save</button></div>
+  <div class="card"><h4>2 · Let AI draft the price list</h4><input id="sn" placeholder="Prices/deposits the owner told you, e.g. plate $15.50, catering deposit $100"><button class="p" onclick="draftSk(this)">Draft with Ergo</button>
+  <div class="meta">Ergo only uses prices you give it. Blank = you fill it in.</div></div>
+  <div class="card"><h4>3 · Review, then create in Stripe</h4><table class="stack"><tr><th>Item</th><th>$</th><th>Type</th><th>On site</th><th></th></tr>${items.map(i=>`<tr>
+   <td><input id="in${i.id}" value="${esc(i.name)}"><input id="id${i.id}" value="${esc(i.description)}" placeholder="Description"></td>
+   <td><input id="ia${i.id}" value="${$$(i.amount_cents)}" placeholder="price" ${i.status==="live"?"disabled":""}></td>
+   <td><select id="ik${i.id}" ${i.status==="live"?"disabled":""}>${["one_time","deposit","monthly"].map(k=>`<option ${k===i.kind?"selected":""}>${k}</option>`)}</select></td>
+   <td><input type="checkbox" id="is${i.id}" style="width:auto" ${i.show_on_site?"checked":""}></td>
+   <td>${i.status==="live"?`<a href="${esc(i.payment_link)}" target="_blank">🟢 link</a>`:"draft"}<br><button class="s" onclick="saveIt(${i.id})">Save</button><button class="s" onclick="delIt(${i.id})">✕</button></td></tr>`).join("")}</table>
+  <button class="p" onclick="mkStripe(this)">Create in Stripe</button></div>
+  <div class="card"><h4>West Oahu Digital billing</h4><div class="meta">Monthly fee: $${st.monthly_fee}. ${st.wod_stripe_ready?"":"Set STRIPE_SECRET_KEY in .env first."}</div>
+  ${st.wod_retainer_link?`<code>${esc(st.wod_retainer_link)}</code><br>`:""}<button class="s" onclick="retLink()">Make monthly subscription link</button></div>`;
+}
+async function saveSk() { await api(`/clients/${MC}/stripe/settings`, {stripe_key: $("#sk").value, stripe_webhook_secret: $("#sw").value}, "PUT"); alert("Saved"); payTab(); }
+async function draftSk(b) { b.disabled = true; b.textContent = "Drafting…"; await api(`/clients/${MC}/stripe/draft`, {notes: $("#sn").value}).catch(()=>{}); payTab(); }
+async function saveIt(id) { const a = $("#ia"+id).value; await api(`/stripe/items/${id}`, {name: $("#in"+id).value, description: $("#id"+id).value, amount_cents: a ? Math.round(parseFloat(a)*100) : null, kind: $("#ik"+id).value, show_on_site: $("#is"+id).checked ? 1 : 0}, "PUT"); payTab(); }
+async function delIt(id) { if (confirm("Delete? Live links get deactivated")) { await api(`/stripe/items/${id}`, null, "DELETE"); payTab(); } }
+async function mkStripe(b) { b.disabled = true; b.textContent = "Creating…"; const r = await api(`/clients/${MC}/stripe/create`, {}).catch(()=>null); if (r) alert(`Created: ${r.created.join(", ")||"none"}${r.skipped.length?"\nSkipped: "+r.skipped.join(", "):""}`); payTab(); }
+async function retLink() { const r = await api(`/clients/${MC}/stripe/retainer-link`, {}).catch(()=>null); if (r) alert("Send this to the client:\n" + r.url); payTab(); }
+async function mScr() {
+  const [fs, ss, ps, rj] = await Promise.all([api("/formats"), api(`/clients/${MC}/scripts`), api("/presets"), api(`/clients/${MC}/repurpose`)]);
+  const live = rj.find(j => !["done","failed"].includes(j.status));
+  box(`<div class="card"><h4>♻️ Turn long content into daily videos</h4><div class="meta">Podcast, webinar, interview, YouTube video, or a founder talk. Paste the transcript or upload it (txt, vtt, srt, pdf, docx), or upload audio/video under 20 MB and it gets transcribed.</div>
+  <input type="file" id="rpf" accept=".txt,.vtt,.srt,.pdf,.docx,.md,.mp3,.m4a,.wav,.mp4,.mov,.webm"><textarea id="rpt" placeholder="…or paste the transcript"></textarea>
+  <div class="row2"><select id="rpd">${[7,14,30,60].map(n=>`<option ${n===30?"selected":""} value="${n}">${n} days of videos</option>`).join("")}</select><label class="meta"><input type="checkbox" id="rps" style="width:auto" checked> Put them on the calendar as drafts (one a day)</label></div>
+  <button class="p" onclick="rpStart(this)">Repurpose</button>
+  ${rj.slice(0,3).map(j=>`<div class="meta" style="margin-top:6px">${j.status==="done"?"✅":j.status==="failed"?"⚠️":"⏳"} <b>${esc(j.title)}</b> · ${esc(j.progress||j.status)}${j.error?" · "+esc(j.error):""}</div>`).join("")}</div>
+  <div class="card"><h4>Viral script</h4><select id="sf">${fs.map(f=>`<option value="${f.id}">${esc(f.name)}${f.builtin?"":" ★ yours"}</option>`).join("")}</select>
+  <details><summary class="meta"><b>O'ahu playbook</b>: ${ps.length} ready ideas across every format</summary>${[...new Set(ps.map(p=>p.format))].map(f=>`<div class="meta" style="margin-top:6px">${esc(f)}</div><div>${ps.map((p,i)=>p.format===f?`<button class="s" style="font-size:13px;padding:6px 10px" onclick="usePreset(${i})">${esc(p.industry)}</button>`:"").join("")}</div>`).join("")}</details>
+  <input id="st" placeholder="Topic, e.g. how a Kapolei plate lunch shop survived the 2020 shutdown">
+  <textarea id="sr" placeholder="Real details from the owner (optional, required for customer stories). The AI only uses facts you give it."></textarea>
+  <input id="ssp" placeholder="Talking head? Who's on camera, e.g. Auntie Lani, the owner">
+  <div class="row2"><select id="sv"><option value="2">2 variations</option><option value="1">1</option><option value="3">3</option></select><input id="sp" value="TikTok / Reels / Shorts"></div>
+  <button class="p" onclick="newScr(this)">Write scripts</button><div class="meta">Each variation uses a different hook, angle and camera style.</div></div>
+  <details class="card"><summary><b>Add inspiration</b> (turn a viral video into a reusable format)</summary>
+  <div class="meta">Paste the transcript, on-screen text or a shot-by-shot description. Ergo copies the structure, never the content.</div>
+  <input id="in" placeholder="Name (optional)"><input id="il" placeholder="Link (for your reference)"><input id="iv" placeholder="Views (optional)">
+  <textarea id="it" placeholder="What happens in the video, second by second…"></textarea><button class="s" onclick="addInsp(this)">Save as format</button>
+  <div class="meta" style="margin-top:8px">Your formats: ${fs.filter(f=>!f.builtin).map(f=>`<span class="s" style="display:inline-block;margin:2px">${esc(f.name)} <a href="#" onclick="delFmt(${f.id});return false">✕</a></span>`).join("")||"none yet"}</div></details>` +
+  ss.map(scrCard).join(""));
+}
+function scrCard(s) {
+  const d = s.data, m = s.scenes_media || {};
+  return `<div class="card"><h4>${esc(d.title||s.topic)} <span class="meta">· ${esc(s.format)} · ${esc(d.angle||"")} · ${s.status}</span></h4>
+  ${(d.hooks||[]).map((h,i)=>`<div class="meta"><b>Hook ${i+1}:</b> ${esc(h.on_screen)} ${h.spoken?"· 🗣 "+esc(h.spoken):""}</div>`).join("")}
+  ${d.character_sheet?`<div class="meta" style="margin-top:6px"><b>Character sheet:</b> ${esc(d.character_sheet)}</div>`:""}
+  ${(d.scenes||[]).map(sc=>{const mm=m[sc.n]||{};return `<div style="border-top:1px solid var(--b);margin-top:8px;padding-top:8px"><b>Shot ${sc.n}</b> ${sc.source==="real"?'<span class="tag" style="background:#ffe4dc;color:#b4321a;padding:2px 8px;border-radius:99px;font-size:12px">film for real</span>':''} <span class="meta">${sc.seconds||8}s · ${mm.status||(sc.source==="real"?"upload your clip":"not rendered")} ${esc(mm.note||"")}</span>
+   <div class="meta">🎥 ${esc(sc.visual_prompt)}</div>${sc.dialogue?`<div>🗣 ${esc(sc.dialogue)}</div>`:""}${sc.on_screen_text?`<div class="meta">📝 ${esc(sc.on_screen_text)}</div>`:""}
+   ${mm.media_url?`<video src="${mm.media_url}" controls style="max-width:200px;border-radius:10px"></video>`:""}
+   <label class="s" style="display:inline-block;cursor:pointer">Upload Flow clip<input type="file" accept="video/*,image/*" style="display:none" onchange="upScene(${s.id},${sc.n},this)"></label></div>`}).join("")}
+  ${Object.values(m).filter(x=>x.n<=0).map(x=>`<div style="margin-top:8px"><b>Take ${-x.n+1}</b> <span class="meta">recorded on the teleprompter</span><br><video src="${x.media_url}" controls style="max-width:200px;border-radius:10px"></video></div>`).join("")}
+  <div class="meta" style="margin-top:8px">Caption: ${esc(d.caption||"")} ${esc((d.hashtags||[]).join(" "))}<br>Loop: ${esc(d.loop_ending||"")}</div>
+  <div class="row" style="margin-top:8px"><button class="p" onclick="rend(${s.id},'google',this)">Render with Veo</button><button class="s" onclick="rend(${s.id},'amazon',this)">Render with Nova</button>
+  <button class="s" onclick="flowPack(${s.id})">Copy Flow prompt pack</button>${(s.format||"").startsWith("Talking head")?`<button class="p" onclick="prompter(${s.id})">📱 Teleprompter</button>`:""}<button class="s" onclick="toCal(${s.id})">Add to calendar</button><button class="s" onclick="mScr()">Refresh</button></div></div>`;
+}
+async function mSoc() {
+  const st = await api(`/clients/${MC}/social`), L = st.links;
+  box(`<div class="card"><h4>Link accounts</h4><div class="meta">The owner taps Connect and logs in with their own account. Approved posts then go out automatically.</div>
+  ${Object.entries(st.accounts).map(([p,a])=>`<div style="border-top:1px solid var(--b);padding:10px 0"><b>${esc(a.label)}</b> ${a.connected?`<span class="meta">🟢 ${esc(a.name)}</span>`:`<span class="meta">⚪ not linked</span>`}<br>
+   ${a.app_ready?`<button class="${a.connected?"s":"p"}" onclick="socConnect('${p}')">${a.connected?"Reconnect":"Connect"}</button>`:`<span class="meta">Add the ${esc(a.label)} app keys to .env first</span>`}
+   ${a.connected?`<button class="s" onclick="socOff('${p}')">Disconnect</button>`:""}
+   ${a.pages.length>1?`<br><select onchange="socPage(this.value)">${a.pages.map(x=>`<option value="${x.id}" ${x.id===a.selected?"selected":""}>${esc(x.name)}${x.ig?" + @"+esc(x.ig):""}</option>`).join("")}</select>`:""}
+   ${a.locations.length>1?`<br><select onchange="socLoc(this.value)">${a.locations.map(x=>`<option value="${esc(x.name)}">${esc(x.title)}</option>`).join("")}</select>`:""}
+   ${a.youtube?`<div class="meta">YouTube channel: ${esc(a.youtube)}</div>`:""}
+   ${p==="tiktok"&&a.connected?`<div class="meta">Videos land in the owner's TikTok drafts. They add a trending sound and tap Post.</div>`:""}</div>`).join("")}</div>
+  <div class="card"><h4>Profile links</h4><div class="meta">Shown on their website and as a "Follow us" QR on the shop TV. A @handle works.</div>
+  ${["instagram","facebook","tiktok","youtube"].map(k=>`<input id="sl-${k}" placeholder="${k}" value="${esc(L[k]||"")}">`).join("")}<button class="p" onclick="socLinks()">Save links</button></div>`);
+}
+async function socConnect(p) { const r = await api(`/clients/${MC}/social/${p}/start`, {}).catch(()=>null); if (!r) return; const w = window.open(r.url, "_blank"); if (!w) location.href = r.url; setTimeout(mSoc, 4000); }
+async function socOff(p) { if (confirm("Disconnect this account?")) { await api(`/clients/${MC}/social/${p}`, null, "DELETE"); mSoc(); } }
+async function socPage(id) { await api(`/clients/${MC}/social/meta/page`, {page_id: id}); mSoc(); }
+async function socLoc(l) { await api(`/clients/${MC}/social/google/location`, {location: l}); mSoc(); }
+async function socLinks() { const b = {}; ["instagram","facebook","tiktok","youtube"].forEach(k => b[k] = $("#sl-"+k).value); await api(`/clients/${MC}/social/links`, b, "PUT"); alert("Saved"); mSoc(); }
+let PRESETS = [], RPT;
+async function rpStart(b) {
+  const fd = new FormData(); const f = $("#rpf").files[0]; if (f) fd.append("file", f); fd.append("text", $("#rpt").value); fd.append("days", $("#rpd").value); fd.append("schedule", $("#rps").checked);
+  b.disabled = true; b.textContent = "Starting…";
+  const r = await fetch(`/api/clients/${MC}/repurpose`, {method: "POST", headers: {Authorization: "Bearer " + TOKEN}, body: fd}); const d = await r.json();
+  if (!r.ok) { alert(d.detail); b.disabled = false; b.textContent = "Repurpose"; return; }
+  const poll = async () => { const j = await api(`/repurpose/${d.id}`); if (MSUB !== "Scripts") return; if (["done","failed"].includes(j.status)) return mScr(); b.textContent = "⏳ " + j.progress; RPT = setTimeout(poll, 3000); };
+  poll();
+}
+async function usePreset(i) { if (!PRESETS.length) PRESETS = await api("/presets"); const p = PRESETS[i];
+  const opt = [...$("#sf").options].find(o => o.textContent.startsWith(p.format)); if (opt) $("#sf").value = opt.value;
+  $("#st").value = p.topic;
+  $("#sr").value = p.before ? `Captions to use: "${p.hook}" / "${p.before}" / "${p.after}". Before and after shots will be filmed for real at the job.` : `Opening hook to use: "${p.hook}".`;
+  $("#st").scrollIntoView({block: "center"}); }
+async function newScr(b) { b.disabled = true; b.textContent = "Writing…"; await api(`/clients/${MC}/scripts`, {format_id: +$("#sf").value, topic: $("#st").value, real_story: $("#sr").value, variations: +$("#sv").value, platform: $("#sp").value, speaker: $("#ssp").value}).catch(()=>{}); mScr(); }
+async function addInsp(b) { b.disabled = true; b.textContent = "Breaking it down…"; const f = await api("/formats/from-inspiration", {text: $("#it").value, link: $("#il").value, name: $("#in").value, views: $("#iv").value}).catch(()=>null); if (f) alert("Saved format: " + f.name); mScr(); }
+async function delFmt(id) { if (confirm("Delete this format?")) { await api(`/formats/${id}`, null, "DELETE"); mScr(); } }
+async function rend(id, provider, b) { b.disabled = true; b.textContent = "Starting…"; await api(`/scripts/${id}/render`, {provider}).catch(()=>{}); mScr(); }
+async function flowPack(id) { const r = await fetch(`/api/scripts/${id}/flow-pack`, {headers: {Authorization: "Bearer " + TOKEN}}); const t = await r.text(); try { await navigator.clipboard.writeText(t); alert("Flow prompt pack copied. Paste it into Google Flow"); } catch { prompt("Copy this:", t); } }
+async function prompter(id) { const r = await api(`/scripts/${id}/prompter-link`); try { await navigator.clipboard.writeText(r.url); } catch (e) {} prompt("Teleprompter link (copied). Open it on the phone that will film. Takes upload straight back here:", r.url); }
+async function toCal(id) { await api(`/scripts/${id}/to-calendar`, {}); alert("Added to the content calendar as a draft"); }
+async function upScene(id, n, inp) { const fd = new FormData(); fd.append("file", inp.files[0]); const r = await fetch(`/api/scripts/${id}/scenes/${n}/upload`, {method: "POST", headers: {Authorization: "Bearer " + TOKEN}, body: fd}); if (!r.ok) alert((await r.json()).detail); mScr(); }
+const MSUBS = ["Scripts","Calendar","Social","Customers","Campaigns","Ads","Reports","Settings"];
+async function mktTab() {
+  if (!clients.length) { $("#main").innerHTML = "<div class='card'>Add a client first.</div>"; return; }
+  MC = MC || clients[0].id;
+  $("#main").innerHTML = `<div><select id="mc" onchange="MC=+this.value;mktTab()">${clients.map(c=>`<option value="${c.id}" ${c.id===MC?"selected":""}>${esc(c.name)}</option>`).join("")}</select>
+  <div>${MSUBS.map(t=>`<button class="${t===MSUB?"p":"s"}" onclick="MSUB='${t}';mktTab()">${t}</button>`).join("")}</div></div><div id="msub">Loading…</div>`;
+  ({Scripts: mScr, Social: mSoc, Calendar: mCal, Customers: mCust, Campaigns: mCamp, Ads: mAds, Reports: mRep, Settings: mSet})[MSUB]();
+}
+const box = h => $("#msub").innerHTML = h;
+async function mCal() {
+  const items = await api(`/clients/${MC}/content`);
+  box(`<div class="card"><h4>Content calendar</h4><div class="meta">Ergo plans the week for Google, Facebook, Instagram and TikTok. Approved posts publish automatically at their time.</div>
+  <button class="p" onclick="planWeek(this)">Plan next week</button></div>` + items.map(i=>`<div class="card"><h4>${i.channel} · ${esc(i.scheduled_at)} · <span class="meta">${i.status}</span></h4>
+  ${i.media_url?(i.media_url.endsWith(".mp4")?`<video src="${i.media_url}" controls style="max-width:260px;border-radius:10px"></video>`:`<img src="${i.media_url}" style="max-width:260px;border-radius:10px">`):""}
+  ${i.video_job?"<div class='meta'>🎬 Video rendering (1-3 min)…</div>":""}
+  <textarea id="ct${i.id}">${esc(i.text)}</textarea><input id="cv${i.id}" value="${esc(i.visual_prompt)}" placeholder="Visual idea">
+  <div class="row2"><input id="cw${i.id}" value="${esc(i.scheduled_at)}"><span class="meta">${esc(i.result)}</span></div>
+  <button class="p" onclick="cSave(${i.id},'approved')">Approve</button><button class="s" onclick="cSave(${i.id},'draft')">Save</button>
+  <button class="s" onclick="cMedia(${i.id},'image',this)">AI image</button><button class="s" onclick="cMedia(${i.id},'video',this)">AI video</button>
+  <button class="s" onclick="cPub(${i.id})">Publish now</button><button class="s" onclick="navigator.clipboard.writeText($('#ct${i.id}').value)">Copy</button>
+  <button class="s" onclick="cSave(${i.id},'rejected')">Reject</button></div>`).join(""));
+}
+async function planWeek(b) { b.textContent = "Ergo is planning…"; b.disabled = true; const r = await api(`/clients/${MC}/calendar`, {}); alert(r.created + " pieces drafted"); mCal(); }
+async function cSave(id, status) { await api(`/content/${id}`, {status, text: $("#ct"+id).value, visual_prompt: $("#cv"+id).value, scheduled_at: $("#cw"+id).value}); mCal(); }
+async function cMedia(id, kind, b) { await api(`/content/${id}`, {visual_prompt: $("#cv"+id).value}); b.textContent = "Generating…"; b.disabled = true; await api(`/content/${id}/${kind}`, {}); mCal(); }
+async function cPub(id) { await api(`/content/${id}`, {text: $("#ct"+id).value}); const r = await api(`/content/${id}/publish`, {}); alert("Status: " + r.status); mCal(); }
+async function mCust() {
+  const cs = await api(`/clients/${MC}/customers`);
+  box(`<div class="card"><h4>Add customer</h4><div class="row2"><input id="un" placeholder="Name"><input id="up" placeholder="Phone"></div><input id="ue" placeholder="Email">
+  <label><input type="checkbox" id="us" style="width:auto"> Agreed to marketing texts</label> <label><input type="checkbox" id="um" style="width:auto"> Agreed to marketing emails</label>
+  <input id="uc" placeholder="How they agreed (required for opt-in), e.g. signed sign-up sheet 12/2"><button class="p" onclick="addCust()">Save</button></div>
+  <div class="card"><h4>Import CSV</h4><div class="meta">Columns: name,phone,email,sms_opt_in,email_opt_in. Opt-ins only count if you say how they agreed.</div><textarea id="ucsv"></textarea><input id="ucs" placeholder="How these customers agreed"><button class="s" onclick="impCust()">Import</button></div>
+  <table class="stack"><tr><th>Name</th><th>Contact</th><th>Texts</th><th>Email</th><th></th></tr>${cs.map(u=>`<tr><td>${esc(u.name)}</td><td>${esc(u.phone)}<br>${esc(u.email)}</td>
+  <td>${u.sms_stopped?"STOPPED":u.sms_opt_in?"✓ "+esc(u.consent_source):"—"}</td><td>${u.email_unsub?"unsubscribed":u.email_opt_in?"✓":"—"}</td>
+  <td><button class="s" onclick="revReq(${u.id})">Ask for review</button><button class="s" onclick="delCust(${u.id})">Delete</button></td></tr>`).join("")}</table>
+  <h3>Message log</h3><div id="mlog"></div>`);
+  const ml = await api(`/clients/${MC}/messages`);
+  $("#mlog").innerHTML = `<table class="stack"><tr><th>When</th><th>Who</th><th>Type</th><th>Status</th></tr>${ml.map(m=>`<tr><td>${esc(m.created)}</td><td>${esc(m.customer)}</td><td>${m.channel} · ${m.kind}</td><td>${m.status} ${esc(m.reason)}</td></tr>`).join("")}</table>`;
+}
+async function addCust() { await api(`/clients/${MC}/customers`, {name: $("#un").value, phone: $("#up").value, email: $("#ue").value, sms_opt_in: $("#us").checked, email_opt_in: $("#um").checked, consent_source: $("#uc").value}); mCust(); }
+async function impCust() { const r = await api(`/clients/${MC}/customers/import`, {csv: $("#ucsv").value, consent_source: $("#ucs").value}); alert(r.imported + " imported"); mCust(); }
+async function revReq(id) { const r = await api(`/customers/${id}/review-request`, {}); alert(r.sent ? "Review request sent" : "Queued. It sends during 8am–9pm, or it was skipped: see the log"); mCust(); }
+async function delCust(id) { if (confirm("Delete customer?")) { await api(`/customers/${id}`, null, "DELETE"); mCust(); } }
+async function mCamp() {
+  const ks = await api(`/clients/${MC}/campaigns`);
+  box(`<div class="card"><h4>New campaign</h4><input id="kg" placeholder="Goal, e.g. bring back customers for holiday catering">
+  <div class="row2"><select id="kc"><option value="sms">Text</option><option value="email">Email</option></select><select id="ks"><option value="inactive_60">Haven't visited in 60+ days</option><option value="all">All subscribers</option><option value="recent_30">Visited in last 30 days</option></select></div>
+  <input id="ko" placeholder="Offer (optional, Ergo won't invent one)"><button class="p" onclick="newCamp(this)">Draft it</button>
+  <div class="meta">Only customers who opted in are included. Texts send 8am–9pm HST, max ${4}/month per person, and always include "Reply STOP".</div></div>` +
+  ks.map(k=>`<div class="card"><h4>${esc(k.name)} · ${k.channel} · <span class="meta">${k.status}${k.status==="sent"?` · ${k.sent} sent, ${k.skipped} skipped`:""}</span></h4><div class="meta">Audience right now: ${k.audience}</div>
+  ${k.channel==="email"?`<input id="kj${k.id}" value="${esc(k.subject)}" placeholder="Subject">`:""}<textarea id="kb${k.id}">${esc(k.body)}</textarea>
+  ${["draft","approved"].includes(k.status)?`<input id="kt${k.id}" value="${esc(k.send_at||"")}" placeholder="Send at (YYYY-MM-DD HH:MM), blank = now"><button class="p" onclick="campSet(${k.id},'approved')">Approve & schedule</button><button class="s" onclick="campSet(${k.id},'cancelled')">Cancel</button>`:""}</div>`).join(""));
+}
+async function newCamp(b) { b.disabled = true; b.textContent = "Writing…"; await api(`/clients/${MC}/campaigns`, {goal: $("#kg").value || undefined, channel: $("#kc").value, segment: $("#ks").value, offer: $("#ko").value}); mCamp(); }
+async function campSet(id, status) { const b = {status, body: $("#kb"+id).value}; if ($("#kj"+id)) b.subject = $("#kj"+id).value; if ($("#kt"+id) && $("#kt"+id).value) b.send_at = $("#kt"+id).value; await api(`/campaigns/${id}`, b); mCamp(); }
+async function mAds() {
+  const rs = await api(`/clients/${MC}/ads/reports`);
+  box(`<div class="card"><h4>Ad manager</h4><div class="meta">Pulls Meta ad results automatically if connected, or paste results from Google Ads. Ergo recommends changes. It never spends money.</div>
+  <select id="ap"><option>Meta (Facebook/Instagram)</option><option>Google Ads</option><option>TikTok Ads</option></select><input id="ab" placeholder="Monthly budget, e.g. $300">
+  <textarea id="am" placeholder="Paste results here (optional if Meta is connected)"></textarea><button class="p" onclick="anAds(this)">Analyze</button></div>` +
+  rs.map(r=>`<div class="card"><h4>${esc(r.platform)} · ${esc(r.created)}</h4><pre>${esc(r.analysis)}</pre></div>`).join(""));
+}
+async function anAds(b) { b.disabled = true; b.textContent = "Analyzing…"; await api(`/clients/${MC}/ads/analyze`, {platform: $("#ap").value, monthly_budget: $("#ab").value, metrics: $("#am").value}).catch(()=>{}); mAds(); }
+async function mRep() {
+  const rs = await api(`/clients/${MC}/reports`);
+  box(`<div class="card"><h4>Monthly owner report</h4><div class="meta">Sent automatically on the 1st to the owner's email. Generate one now to preview.</div><button class="p" onclick="mkRep(this)">Generate this month's report</button></div>` +
+  rs.map(r=>`<div class="card"><h4>${esc(r.month)} ${r.sent_to?"· emailed to "+esc(r.sent_to):""}</h4><pre>${esc(r.body)}</pre></div>`).join(""));
+}
+async function mkRep(b) { b.disabled = true; b.textContent = "Writing…"; await api(`/clients/${MC}/report`, {}); mRep(); }
+async function mSet() {
+  const st = await api(`/clients/${MC}/marketing`);
+  const f = [["owner_email","Owner email (monthly report)"],["address","Business address (required in emails)"],["review_link","Google review link"],["marketing_channels","Channels (google,facebook,instagram,tiktok)"],
+    ["meta_page_id","Facebook Page ID"],["meta_page_token","Meta Page access token"],["ig_user_id","Instagram business user ID"],["meta_ad_account","Meta ad account ID"],["gbp_location","Google location (accounts/…/locations/…)"],["gbp_refresh_token","Google OAuth refresh token"]];
+  box(`<div class="card"><h4>Connections</h4>${Object.entries(st.connected).map(([k,v])=>`<span class="s" style="display:inline-block;margin:2px">${v?"🟢":"⚪"} ${k.replace("_"," ")}</span>`).join("")}<div class="meta">Grey = runs in log-only mode. Set these in .env (see README).</div></div>
+  <div class="card"><h4>Client marketing settings</h4>${f.map(([k,l])=>`<label class="meta">${l}</label><input id="ms-${k}" value="${esc(st[k]??"")}">`).join("")}
+  <label><input type="checkbox" id="ms-auto" style="width:auto" ${st.auto_approve?"checked":""}> Autopilot: approve weekly posts automatically (TikTok always stays manual)</label><br>
+  <button class="p" onclick="saveSet()">Save</button></div>
+  <div class="card"><h4>Text sign-up wording (shown at opt-in)</h4><div class="meta">${esc(st.consent_text)}</div>
+  <div class="meta">Twilio webhook for STOP/HELP: <code>${location.origin}/api/public/sms/inbound</code></div></div>`);
+}
+async function saveSet() { const b = {auto_approve: $("#ms-auto").checked ? 1 : 0}; ["owner_email","address","review_link","marketing_channels","meta_page_id","meta_page_token","ig_user_id","meta_ad_account","gbp_location","gbp_refresh_token"].forEach(k => b[k] = $("#ms-"+k).value); await api(`/clients/${MC}/marketing`, b, "PUT"); alert("Saved"); mSet(); }
+let VTOK = null, REC = null;
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+function vAdd(cls, t) { const d = document.createElement("div"); d.className = cls; d.textContent = t; $("#vlog").appendChild(d); $("#vlog").scrollTop = 1e9; return d; }
+async function vSend(text) {
+  if (!text.trim()) return; vAdd("u", text); const w = vAdd("a", "…");
+  try {
+    const r = await api("/assistant", {text, client_id: MC || (clients[0] && clients[0].id) || null, confirm_token: VTOK});
+    VTOK = r.confirm_token || null; w.textContent = r.say;
+    if ($("#vspeak").checked && window.speechSynthesis) { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(r.say); u.rate = 1.05; speechSynthesis.speak(u); }
+    if (r.done && document.querySelector("nav button.on")) go(document.querySelector("nav button.on").textContent);
+  } catch (e) { w.textContent = "Something went wrong. Try again."; }
+}
+function vListen() {
+  $("#vp").style.display = "block";
+  if (!SR) { vAdd("a", "Voice isn't supported in this browser (use Chrome or Safari). You can type instead."); $("#vin").focus(); return; }
+  if (REC) { REC.stop(); return; }
+  REC = new SR(); REC.lang = "en-US"; REC.interimResults = false; REC.maxAlternatives = 1;
+  $("#mic").classList.add("live"); window.speechSynthesis && speechSynthesis.cancel();
+  REC.onresult = e => vSend(e.results[0][0].transcript);
+  REC.onerror = e => { if (e.error === "not-allowed") vAdd("a", "Allow the microphone for this site to use voice."); };
+  REC.onend = () => { $("#mic").classList.remove("live"); REC = null; };
+  REC.start();
+}
+$("#mic").onclick = vListen;
+$("#vf").onsubmit = e => { e.preventDefault(); vSend($("#vin").value); $("#vin").value = ""; };
+document.addEventListener("keydown", e => { if (e.shiftKey && e.code === "Space" && TOKEN && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); vListen(); } });
+if (TOKEN) start().catch(() => {});
+</script></body></html>

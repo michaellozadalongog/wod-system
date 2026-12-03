@@ -1,0 +1,58 @@
+# West Oahu Digital — on-site install.  Lives in /opt/wod on the business's box.
+# Start:   docker compose up -d
+# Remote:  docker compose --profile tunnel up -d   (needs TUNNEL_TOKEN in .env)
+name: wod
+
+x-wod: &wod
+  image: ${WOD_IMAGE:-ghcr.io/michaellozadalongog/wod-system:latest}
+  env_file: .env
+  volumes:
+    - ./data:/data
+  restart: unless-stopped
+  logging:
+    driver: local
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  app:
+    <<: *wod
+    ports:
+      - "${LAN_PORT:-8000}:8000"   # owner/crew can use it on the shop's Wi-Fi at http://<box-ip>:8000
+
+  scheduler:
+    <<: *wod
+    command: ["python", "scheduler.py"]
+    depends_on: [app]
+
+  # Remote updates: every night at 3:00am HST, pulls the newest image you published and restarts
+  # only if it changed. Has Docker control, so keep this box dedicated to WOD.
+  # (Linux boxes only. Laptops update through a nightly Task Scheduler/launchd job instead.)
+  updater:
+    image: docker:27-cli
+    profiles: [box]
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/wod:/opt/wod
+    working_dir: /opt/wod
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "updater running (checks 03:00 HST = 13:00 UTC)"
+        while true; do
+          if [ "$$(date -u +%H)" = "13" ]; then
+            docker compose pull app scheduler && docker compose up -d app scheduler && docker image prune -f
+            sleep 3700
+          fi
+          sleep 600
+        done
+
+  # Secure remote access through Cloudflare Tunnel — no open router ports.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN}
+    depends_on: [app]
