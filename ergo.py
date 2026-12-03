@@ -4,7 +4,7 @@ Set ERGO_MOCK=1 to run without AWS (returns placeholder text) for local testing.
 """
 import os
 
-MODEL_ID = os.getenv("ERGO_MODEL_ID", "global.amazon.ergo-1.0")
+MODEL_ID = os.getenv("ERGO_MODEL_ID", "us.amazon.ergo-1.0")
 REGION = os.getenv("AWS_REGION", "us-east-1")
 MOCK = os.getenv("ERGO_MOCK", "0") == "1"
 

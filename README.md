@@ -45,7 +45,7 @@ export CREW_SECRET=another-long-random-string   # keeps crew logged in across re
 export GOOGLE_PLACES_KEY=...                       # for the job finder (step 2b)
 uvicorn app:app --host 0.0.0.0 --port 8000
 ```
-The model ID defaults to `global.amazon.ergo-1.0`. If the Bedrock console shows a different ID, set `ERGO_MODEL_ID`.
+The model ID defaults to `us.amazon.ergo-1.0`. If the Bedrock console shows a different ID, set `ERGO_MODEL_ID`.
 Cost: $1 per million input tokens and $3 per million output tokens, so a month of drafts for a client is usually cents.
 
 ### 2b. Job finder key
