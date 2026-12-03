@@ -220,10 +220,26 @@ async function kbTab() {
   <div class="card"><h4>Test it</h4><input id="kq" placeholder="Ask like a customer would, e.g. How much is a ceramic coating?"><label><input type="checkbox" id="ks" style="width:auto"> Include staff docs</label><br><button class="p" onclick="kbAsk()">Ask</button><div id="kans" style="margin-top:8px"></div></div>
   <div class="card"><h4>Documents (${docs.length})</h4>${docs.map(d=>`<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--b);padding:6px 0"><span>📄 ${esc(d.name)} <span class="meta">· ${d.audience} · ${Math.round(d.chars/1000)}k chars</span></span><button class="s" onclick="kbDel(${d.id})">✕</button></div>`).join("")||"<div class='meta'>None yet.</div>"}</div>`;
 }
+async function saveTl(hadPin) {
+  const pin = $("#tlpin").value.trim();
+  await api(`/clients/${MC}/textline?keep_pin=${hadPin && !pin ? 1 : 0}`, {text_ops_phones: $("#tlp").value, text_ops_pin: pin,
+    text_alerts: [...document.querySelectorAll(".tlk:checked")].map(x => x.value), text_bot: $("#tlbot").checked, text_quiet: $("#tlq").value.trim()}, "PUT");
+  alert("Saved."); phoneTab();
+}
 async function phoneTab() {
   if (!clients.length) { $("#main").innerHTML = "<div class='card'>Add a client first.</div>"; return; }
-  const pick = clientPick("phoneTab"), v = await api(`/clients/${MC}/voice`);
-  $("#main").innerHTML = pick + `<div class="card"><h4>📞 AI receptionist ${v.voice_on?"🟢 on":"⚪ off"}</h4><div class="meta">Answers missed calls, answers questions from Knowledge, books appointments, takes messages. ${v.twilio_ready?"":"⚠️ Add Twilio keys to .env first."}</div>
+  const pick = clientPick("phoneTab"), [v, t] = await Promise.all([api(`/clients/${MC}/voice`), api(`/clients/${MC}/textline`)]);
+  $("#main").innerHTML = pick + `<div class="card"><h4>💬 Text line: run the business by text</h4>
+  <div class="meta">Owners and managers text <b>${esc(t.number || "your Twilio number")}</b> to run everything ("summary", "bookings tomorrow", "add a job for Kai 9am", "square sales today") and get update texts. Changes ask YES/NO first. Customers who text get an answer and you get a copy.</div>
+  <label>Owner / manager cell phones (comma between)</label><input id="tlp" placeholder="808-555-1234, 808-555-9876" value="${esc(t.text_ops_phones)}">
+  <label>PIN to confirm changes (4–8 digits, optional but recommended)</label><input id="tlpin" inputmode="numeric" placeholder="${t.text_ops_pin ? "•••• (set — leave blank to keep)" : "e.g. 4821"}">
+  <label>Text me about</label>${Object.entries(t.kinds).map(([k, n]) => `<label style="display:block"><input type="checkbox" class="tlk" value="${k}" style="width:auto" ${t.text_alerts.includes(k) ? "checked" : ""}> ${esc(n)}</label>`).join("")}
+  <label>Quiet hours (no alerts except emergencies)</label><input id="tlq" value="${esc(t.text_quiet)}" placeholder="21:00-07:00">
+  <label><input type="checkbox" id="tlbot" style="width:auto" ${t.text_bot ? "checked" : ""}> AI answers customer texts (from Knowledge + open times)</label>
+  <div class="meta">Twilio → your number → Messaging → "A message comes in": <code>${esc(t.webhook)}</code>. Texts to customers need A2P registration.</div>
+  <button class="p" onclick="saveTl(${t.text_ops_pin ? 1 : 0})">Save</button> <button class="s" onclick="api('/clients/'+MC+'/textline/test',{}).then(r=>alert(r.sent?'Sent a test text to '+r.sent+' phone(s).':'No phones yet — save one first.'))">Send test text</button>
+  <details style="margin-top:8px"><summary class="meta">Recent texts (${t.log.length})</summary>${t.log.map(m => `<div class="meta">${m.direction === "in" ? "⬅️" : "➡️"} ${esc(m.who)} ${esc(m.phone)} · ${esc(m.created)}<br>${esc(m.body)}</div>`).join("") || "<div class='meta'>None yet</div>"}</details></div>
+  <div class="card"><h4>📞 AI receptionist ${v.voice_on?"🟢 on":"⚪ off"}</h4><div class="meta">Answers missed calls, answers questions from Knowledge, books appointments, takes messages. ${v.twilio_ready?"":"⚠️ Add Twilio keys to .env first."}</div>
   <label><input type="checkbox" id="von" style="width:auto" ${v.voice_on?"checked":""}> Receptionist on</label>
   <div class="row2"><input id="vnum" placeholder="Twilio number, e.g. 808-555-0100" value="${esc(v.voice_number||"")}"><input id="vfwd" placeholder="Owner's cell (rings first, gets alerts)" value="${esc(v.voice_forward||"")}"></div>
   <label class="meta">Ring the owner first for <input id="vring" type="number" min="0" max="40" style="width:70px;display:inline" value="${v.voice_ring??15}"> seconds (0 = AI answers right away)</label>

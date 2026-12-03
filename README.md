@@ -317,3 +317,19 @@ change a price (asks first) · make a Square pay link · import Square customers
 count Square sales in the monthly report (webhook `payment.updated` → `<PUBLIC_BASE_URL>/api/public/square/webhook`,
 signature key in `SQUARE_WEBHOOK_KEY`). Voice: "Square sales this week", "set drain cleaning to 169 in Square",
 "make a Square pay link for 75 dollars".
+
+## Text line (run the business by text)
+
+Phone tab → **Text line**. Add the owner's and managers' cell numbers and a PIN. They text the business's 808
+number like they'd talk to the mic: "summary", "bookings tomorrow", "add a job for Kai tomorrow 9am at …",
+"square sales today", "change the website headline to …", "TV message: closed for lunch", "emergency on".
+Anything that changes something asks first; they reply **YES 1234** (YES + PIN) or **NO**. Text **help** for the list.
+
+Update texts (each can be turned off): new bookings, new website leads, customer texts, emergencies, and a 6pm
+daily summary. Quiet hours (default 9pm–7am) hold everything except emergencies.
+
+Customers who text the number get an AI answer from the business's Knowledge and open times (optional), and the
+owner gets a copy. STOP / START / HELP always work first.
+
+Twilio: number → Messaging → "A message comes in" → `<PUBLIC_BASE_URL>/api/public/sms/inbound`.
+Carriers deliver business texts from 10DLC numbers only after A2P registration.

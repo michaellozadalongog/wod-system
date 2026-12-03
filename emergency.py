@@ -114,6 +114,9 @@ def set_mode(cid, on, message="", by="owner"):
             notify_crew(cid, message)
     if c.get("emergency_gbp"):
         db.run("UPDATE clients SET gbp_note=? WHERE id=?", (gbp_open_status(c, closed=on), cid))
+    import textline
+    textline.notify(cid, "emergency", ("🚨 Emergency mode ON" + (f" ({by})" if by != "owner" else "") + f": {message or c.get('emergency_message') or ''}"
+                                       " Text 'is everyone safe' for crew check-ins.") if on else "Emergency mode is OFF. Normal hours are back on the TV and website.")
     return status(cid)
 
 

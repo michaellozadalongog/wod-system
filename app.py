@@ -293,6 +293,9 @@ def public_book(key: str, b: BookIn, request: Request):
            (c["id"], b.name, b.contact, f"Booked {b.service} at {b.start}", "booking"))
     marketing.on_booking(c, b.name, b.contact, b.start, b.sms_consent, b.email_consent, ip)
     db.audit("booking.new", {"client": c["id"], "start": b.start}, ip)
+    import textline
+    textline.notify(c["id"], "booking", f"New booking: {b.name} for {b.service or 'an appointment'} on "
+                    f"{datetime.fromisoformat(b.start):%a %b %-d at %-I:%M %p}. Contact: {b.contact}")
     return {"ok": True, "id": bid, "message": f"You're booked with {c['name']} on {b.start.replace('T', ' at ')}."}
 
 
@@ -337,6 +340,8 @@ def public_chat(key: str, m: ChatIn, request: Request):
     if contact:
         db.run("INSERT INTO leads(client_id,name,contact,note,source) VALUES(?,?,?,?,?)",
                (c["id"], "", contact.group(0), m.message[:300], "chatbot"))
+        import textline
+        textline.notify(c["id"], "lead", f"New website lead ({contact.group(0)}): \"{m.message[:160]}\"")
     return {"reply": reply}
 
 
@@ -501,6 +506,8 @@ import repurpose  # noqa: E402
 app.include_router(repurpose.router)
 import square  # noqa: E402
 app.include_router(square.router)
+import textline  # noqa: E402
+app.include_router(textline.router)
 os.makedirs(os.getenv("MEDIA_DIR", "media"), exist_ok=True)
 app.mount("/media", StaticFiles(directory=os.getenv("MEDIA_DIR", "media")), name="media")
 

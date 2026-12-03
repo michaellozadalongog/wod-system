@@ -281,7 +281,11 @@ async def sms_inbound(request: Request):
         raise HTTPException(403, "Bad signature")
     phone, word = norm_phone(form.get("From", "")), form.get("Body", "").strip().upper()
     reply = ""
-    if word in ("STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "OPTOUT", "REVOKE"):
+    import textline
+    owner_biz = textline.client_for(form.get("To", ""))
+    if word not in ("STOP", "STOPALL", "UNSUBSCRIBE", "QUIT", "OPTOUT", "REVOKE") and textline.is_operator(owner_biz, phone):
+        reply = textline.operator_text(owner_biz, phone, form.get("Body", ""))
+    elif word in ("STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "OPTOUT", "REVOKE"):
         db.run("UPDATE customers SET sms_stopped=1, sms_opt_in=0 WHERE phone=?", (phone,))
         db.audit("sms.stop", phone[-4:])
     elif word in ("START", "UNSTOP", "YES"):
@@ -290,6 +294,8 @@ async def sms_inbound(request: Request):
     elif word in ("HELP", "INFO"):
         c = db.row("SELECT c.name, c.phone FROM customers u JOIN clients c ON c.id=u.client_id WHERE u.phone=? LIMIT 1", (phone,))
         reply = f"{c['name'] if c else 'West Oahu Digital'}: call {c['phone'] if c and c['phone'] else 'us'} for help. Reply STOP to opt out."
+    else:
+        reply = textline.customer_text(owner_biz, phone, form.get("Body", "")) if owner_biz else ""
     from xml.sax.saxutils import escape
     xml = f'<?xml version="1.0" encoding="UTF-8"?><Response>{f"<Message>{escape(reply)}</Message>" if reply else ""}</Response>'
     return Response(xml, media_type="application/xml")
@@ -693,8 +699,9 @@ def put_settings(cid: int, body: dict):
 def every_10_min():
     import scripts
     scripts.poll_scenes()
+    import textline
     return {"reviews": send_review_requests(), "published": publish_due(), "campaigns": send_campaigns(),
-            "videos": poll_videos()}
+            "videos": poll_videos(), "daily_texts": textline.daily()}
 
 
 def weekly_all():
