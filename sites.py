@@ -281,6 +281,108 @@ def rewrite(sid: int, r: RewriteIn):
     return {"text": out.strip().strip('"')}
 
 
+class AIEditIn(BaseModel):
+    content: dict
+    instruction: str = Field(..., min_length=2, max_length=600)
+    history: list[str] = Field(default_factory=list, max_length=8)
+
+
+EDITABLE = {"seo_title": str, "meta_description": str, "headline": str, "subhead": str, "cta": str, "about": str,
+            "services": list, "why_us": list, "faq": list, "service_area": list, "style": str, "sections": list,
+            "hidden": list, "hero_image_prompt": str}
+LIMITS = {"seo_title": 70, "meta_description": 170, "headline": 120, "subhead": 300, "cta": 40, "about": 2500,
+          "hero_image_prompt": 300}
+DAY_KEYS = [k for k, _ in DAYS]
+
+
+def _clean_edit(old, new):
+    """Keep only known fields with the right shape, so an AI reply can never break the template."""
+    out = dict(old)
+    for k, typ in EDITABLE.items():
+        if k not in new or not isinstance(new[k], typ):
+            continue
+        v = new[k]
+        if typ is str:
+            v = v.strip()[:LIMITS.get(k, 500)]
+            if k == "style" and v not in STYLES:
+                continue
+        elif k == "services":
+            v = [{"name": str(x.get("name", ""))[:80], "description": str(x.get("description", ""))[:400],
+                  "price": str(x.get("price", "") or "")[:40]} for x in v[:20] if isinstance(x, dict) and x.get("name")]
+        elif k == "faq":
+            v = [{"q": str(x.get("q", ""))[:200], "a": str(x.get("a", ""))[:800]} for x in v[:15] if isinstance(x, dict) and x.get("q")]
+        elif k in ("why_us", "service_area"):
+            v = [str(x)[:160] for x in v[:12] if str(x).strip()]
+        elif k in ("sections", "hidden"):
+            v = [x for x in v if x in SECTION_ORDER]
+            if k == "sections":
+                v = list(dict.fromkeys(v)) + [x for x in SECTION_ORDER if x not in v]
+        out[k] = v
+    return out
+
+
+def _clean_hours(h):
+    if not isinstance(h, dict):
+        return None
+    out = {}
+    for d in DAY_KEYS:
+        v = h.get(d)
+        if isinstance(v, list) and len(v) == 2 and all(isinstance(t, str) and len(t) == 5 and t[2] == ":" for t in v):
+            out[d] = v
+    return out
+
+
+@router.post("/api/sites/{sid}/ai-edit", dependencies=[Depends(admin_dep)])
+def ai_edit(sid: int, r: AIEditIn):
+    """Live AI editor: the owner says what to change in plain words; Ergo returns the updated content.
+    Nothing is saved here; the editor previews it and the owner saves or undoes."""
+    from app import BRAND, profile
+    s = db.row("SELECT * FROM sites WHERE id=?", (sid,))
+    if not s:
+        raise HTTPException(404)
+    c = db.row("SELECT * FROM clients WHERE id=?", (s["client_id"],))
+    current = {k: r.content.get(k) for k in EDITABLE if k in r.content}
+    hours = json.loads(c["hours"] or "{}")
+    system = (BRAND + "\n" + profile(c) + "\nYou edit a small-business website by changing its content JSON. "
+              "Make exactly the change the owner asks for and leave everything else word-for-word the same. "
+              "Never invent prices, awards, years in business, reviews, licenses or guarantees; if the owner gives one, use it. "
+              f"Sections you may reorder or hide: {SECTION_ORDER}. Styles: {list(STYLES)}. "
+              "Opening hours are stored separately as {day:[open,close]} in 24h time with days " + ",".join(DAY_KEYS) +
+              "; a closed day is left out. Only include \"hours\" if the owner changes them. "
+              "If the request can't be done with these fields (e.g. new photos, a new page), say so in summary and change nothing.")
+    prompt = ("Earlier requests this session: " + ("; ".join(r.history[-5:]) or "none") +
+              f"\n\nCurrent hours: {json.dumps(hours)}\nCurrent content:\n{json.dumps(current, ensure_ascii=False)}"
+              f"\n\nOwner's request: {r.instruction}\n\nReply with ONLY JSON: "
+              '{"summary":"one short sentence of what you changed","content":{...full updated content...},"hours":{...only if changed}}')
+    raw = ergo.once(system, prompt, max_tokens=4000, temperature=0.3)
+    try:
+        data = json.loads(raw[raw.index("{"): raw.rindex("}") + 1])
+        new = data.get("content") or {}
+        if not isinstance(new, dict):
+            raise ValueError
+    except ValueError:
+        return {"ok": False, "summary": "I couldn't make that change. Try saying it another way.", "content": r.content}
+    merged = _clean_edit(r.content, new)
+    changed = sorted(k for k in EDITABLE if merged.get(k) != r.content.get(k))
+    out = {"ok": True, "summary": str(data.get("summary", ""))[:300] or "Updated.", "content": merged, "changed": changed}
+    h = _clean_hours(data.get("hours"))
+    if h is not None and h != hours:
+        out["hours"] = h
+    db.audit("site.ai_edit", {"site": sid, "ask": r.instruction[:200]})
+    return out
+
+
+@router.put("/api/sites/{sid}/hours", dependencies=[Depends(admin_dep)])
+def set_hours(sid: int, body: dict):
+    s = db.row("SELECT * FROM sites WHERE id=?", (sid,))
+    h = _clean_hours(body.get("hours"))
+    if not s or h is None:
+        raise HTTPException(400, "Bad hours")
+    db.run("UPDATE clients SET hours=? WHERE id=?", (json.dumps(h), s["client_id"]))
+    db.audit("client.hours", s["client_id"])
+    return {"ok": True, "hours": h}
+
+
 @router.post("/api/sites/{sid}/hero", dependencies=[Depends(admin_dep)])
 async def hero(sid: int, request: Request, file: UploadFile | None = File(None)):
     s = db.row("SELECT * FROM sites WHERE id=?", (sid,))

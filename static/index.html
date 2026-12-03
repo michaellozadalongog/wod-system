@@ -307,10 +307,33 @@ async function editSite(id) {
   ED = {id, c: JSON.parse(JSON.stringify(s.content)), meta}; ED.c.sections = ED.c.sections || meta.order.slice(); ED.c.hidden = ED.c.hidden || [];
   ["services","why_us","faq","service_area"].forEach(k => ED.c[k] = ED.c[k] || []);
   $("#main").innerHTML = `<div class="row" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"><button class="s" onclick="siteTab()">← Back</button><button class="p" onclick="edSave()">Save</button><button class="p" onclick="edSave(true)">Save &amp; publish</button><button class="s" onclick="edCopy()">Save as new version</button><span class="meta" id="edst"></span></div>
+  <div class="card" style="margin-top:0;border:2px solid var(--a,#0b5f59)"><h4>🤖 Tell AI what to change</h4>
+  <div id="aiLog" class="meta" style="max-height:140px;overflow:auto"></div>
+  <div style="display:flex;gap:6px;align-items:flex-end"><textarea id="aiIn" style="min-height:44px;flex:1" placeholder="e.g. Add drain cleaning for $149 · make the headline about same-day service · we're closed Sundays now · move Questions above Services"></textarea>
+  <button class="s" id="aiMic" title="Speak" onclick="aiMic()">🎤</button><button class="p" id="aiGo" onclick="aiEdit()">Do it</button><button class="s" onclick="aiUndo()" title="Undo last AI change">↶</button></div>
+  <div class="meta">Changes show in the preview right away. Nothing goes live until you tap Save &amp; publish.</div></div>
   <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:12px" id="edg"><div id="edf"></div><div style="position:sticky;top:8px;align-self:start"><iframe id="edp" sandbox="allow-scripts" style="width:100%;height:85vh;border:1px solid var(--b);border-radius:12px;background:#fff"></iframe></div></div>
   <style>@media(max-width:820px){#edg{grid-template-columns:1fr!important}#edp{height:70vh!important}}.ef{position:relative}.ai{position:absolute;right:6px;top:4px;border:0;background:none;cursor:pointer;font-size:16px}</style>`;
-  $("#main").style.maxWidth = "1400px"; edForm(); edPreview();
+  $("#main").style.maxWidth = "1400px"; ED.undo = []; ED.hist = []; edForm(); edPreview();
+  $("#aiIn").onkeydown = ev => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); aiEdit(); } };
 }
+function aiLog(who, t) { const d = document.createElement("div"); d.innerHTML = `<b>${who}:</b> ${esc(t)}`; $("#aiLog").append(d); $("#aiLog").scrollTop = 1e6; }
+async function aiEdit() {
+  const ins = $("#aiIn").value.trim(); if (!ins) return;
+  const b = $("#aiGo"); b.disabled = true; b.textContent = "Working…"; aiLog("You", ins); $("#aiIn").value = "";
+  try {
+    const r = await api(`/sites/${ED.id}/ai-edit`, {content: ED.c, instruction: ins, history: ED.hist});
+    if (r.ok && r.changed && r.changed.length) { ED.undo.push(JSON.stringify(ED.c)); ED.c = r.content; ED.hist.push(ins); edForm(); edPreview(); }
+    aiLog("AI", r.summary + (r.ok && r.changed && !r.changed.length ? " (nothing changed)" : ""));
+    if (r.hours && confirm("Also update the business hours? This changes booking times and the hours on the site.\n\n" + Object.entries(r.hours).map(([d, t]) => d + " " + t.join("–")).join(", ") + "\n(days not listed = closed)")) {
+      await api(`/sites/${ED.id}/hours`, {hours: r.hours}, "PUT"); aiLog("AI", "Business hours updated."); edPreview();
+    }
+  } catch (e) { aiLog("AI", "Something went wrong. Try again."); }
+  b.disabled = false; b.textContent = "Do it";
+}
+function aiUndo() { if (!ED.undo.length) return; ED.c = JSON.parse(ED.undo.pop()); ED.hist.pop(); edForm(); edPreview(); aiLog("AI", "Undid the last change."); }
+function aiMic() { const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) return alert("Voice isn't supported in this browser. Try Chrome."); const r = new SR(); r.lang = "en-US";
+  $("#aiMic").textContent = "🔴"; r.onresult = ev => { $("#aiIn").value = ev.results[0][0].transcript; aiEdit(); }; r.onend = () => $("#aiMic").textContent = "🎤"; r.start(); }
 const F = (k, label, area) => `<div class="ef"><label class="meta">${label}</label><button class="ai" title="AI rewrite" onclick="edAI('${k}')">✨</button>${area?`<textarea data-k="${k}">${esc(ED.c[k]||"")}</textarea>`:`<input data-k="${k}" value="${esc(ED.c[k]||"")}">`}</div>`;
 function edForm() {
   const c = ED.c, m = ED.meta;
