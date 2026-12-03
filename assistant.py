@@ -216,6 +216,58 @@ def a_safety(args, cid):
             (f"Not checked in: {', '.join(unk)}." if unk else "Everyone has checked in."))
 
 
+def a_square_sales(args, cid):
+    import square
+    c = _client(args, cid)
+    days = 7 if "week" in str(args.get("days", "")).lower() else (int(args["days"]) if str(args.get("days", "")).isdigit() else 1)
+    r = square.sales(c["id"], max(1, min(days, 31)))
+    when = "today" if r["days"] == 1 else f"in the last {r['days']} days"
+    return f"Square sales {when} at {c['name']}: ${r['total']:,.2f} from {_plural(r['count'], 'payment')}."
+
+
+def a_square_link(args, cid):
+    import square
+    c = _client(args, cid)
+    amt = float(str(args.get("amount", "0")).replace("$", "").replace(",", "") or 0)
+    r = square.pay_link(c["id"], square.LinkIn(name=str(args.get("name") or "Payment")[:120], amount=amt))
+    return f"Here's a Square pay link for {r['amount']}: {r['url']}"
+
+
+def _square_variation(cid, item):
+    import square
+    item = str(item or "").lower().strip()
+    for it in square.items(cid):
+        if item and (item in it["name"].lower() or it["name"].lower() in item) and it["variations"]:
+            return it, it["variations"][0]
+    return None, None
+
+
+def a_square_add_item(args, cid):
+    import square
+    c = _client(args, cid)
+    price = float(str(args.get("price", "0")).replace("$", "").replace(",", "") or 0)
+    it, var = _square_variation(c["id"], args.get("name"))
+    if var:
+        square.set_price(c["id"], square.PriceIn(variation_id=var["id"], price=price))
+        return f"Changed {it['name']} to ${price:,.2f} in Square."
+    r = square.add_item(c["id"], square.ItemIn(name=str(args.get("name"))[:80], price=price))
+    return f"Added {r['name']} at {r['price']} to Square."
+
+
+def a_edit_website(args, cid):
+    import sites
+    c = _client(args, cid)
+    s = db.row("SELECT * FROM sites WHERE client_id=? ORDER BY version DESC LIMIT 1", (c["id"],))
+    if not s:
+        return "There's no website yet. Build one in the Website tab first."
+    r = sites.ai_edit(s["id"], sites.AIEditIn(content=json.loads(s["content"]), instruction=str(args.get("instruction") or "")[:600]))
+    if not r.get("ok") or not r.get("changed"):
+        return r.get("summary") or "I couldn't make that change."
+    db.run("UPDATE sites SET content=? WHERE id=?", (json.dumps(r["content"]), s["id"]))
+    live = " It's live now." if s["published"] else " Publish it from the Website tab when you're ready."
+    return r["summary"] + " Saved to the website." + live + (" Hours weren't changed; do that in the editor." if r.get("hours") else "")
+
+
 ACTIONS = {
     "safety": (a_safety, False, "emergency status: official alerts and which crew checked in safe"),
     "emergency": (a_emergency, True, "turn emergency mode on or off for the shop TV/website. args: client, on (true/false), message"),
@@ -235,6 +287,10 @@ ACTIONS = {
     "call_next": (a_call_next, True, "call the next party (or a number) on the waitlist; may text them. args: client, number"),
     "tv_message": (a_tv_message, True, "change the big message on the shop TV. args: client, message"),
     "cancel_booking": (a_cancel_booking, True, "cancel a customer's booking. args: client, name"),
+    "square_sales": (a_square_sales, False, "Square sales today or recent days. args: client, days (1, 7, 'week')"),
+    "square_link": (a_square_link, True, "make a Square pay link. args: client, name (what it's for), amount (dollars)"),
+    "square_add_item": (a_square_add_item, True, "add an item to Square or change an existing item's price. args: client, name, price (dollars)"),
+    "edit_website": (a_edit_website, True, "change the website (text, services, prices, FAQ, order). args: client, instruction (the change, in the owner's words)"),
 }
 CONFIRM_TEXT = {
     "emergency": lambda a: ("turn OFF emergency mode" if str(a.get("on", "true")).lower() in ("false", "off", "0", "no") else "turn ON emergency mode"),
@@ -242,6 +298,9 @@ CONFIRM_TEXT = {
     "call_next": lambda a: f"call number {a['number']}" if a.get("number") else "call the next party on the waitlist",
     "tv_message": lambda a: f"change the TV message to: {a.get('message', '')}",
     "cancel_booking": lambda a: f"cancel {a.get('name', 'that')}'s booking",
+    "square_link": lambda a: f"make a Square pay link for ${a.get('amount', '?')} for {a.get('name', 'this')}",
+    "square_add_item": lambda a: f"set {a.get('name', 'that item')} to ${a.get('price', '?')} in Square",
+    "edit_website": lambda a: f"change the website: {a.get('instruction', '')}",
 }
 
 KEYWORDS = [  # fallback when Ergo isn't reachable or returns something unparseable
@@ -251,6 +310,7 @@ KEYWORDS = [  # fallback when Ergo isn't reachable or returns something unparsea
     (r"lead", "leads"), (r"money|profit|income|revenue|made", "money"), (r"call (the )?next|call number", "call_next"),
     (r"wait ?list|line", "waitlist"), (r"plan.*week|calendar", "plan_week"), (r"\bpost", "draft_posts"),
     (r"script|video|tiktok", "write_script"), (r"campaign|text blast|win.?back", "draft_campaign"),
+    (r"square.*(sales|made|sold)|(sales|sold).*square", "square_sales"),
     (r"status|how.*(we|it).*doing|summary|update", "summary"),
 ]
 YES = re.compile(r"^\s*(yes|yeah|yep|yup|do it|go ahead|confirm|sure|ok(ay)?|please do|bet)\b", re.I)

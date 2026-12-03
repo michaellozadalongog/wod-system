@@ -499,6 +499,8 @@ import voice  # noqa: E402
 app.include_router(voice.router)
 import repurpose  # noqa: E402
 app.include_router(repurpose.router)
+import square  # noqa: E402
+app.include_router(square.router)
 os.makedirs(os.getenv("MEDIA_DIR", "media"), exist_ok=True)
 app.mount("/media", StaticFiles(directory=os.getenv("MEDIA_DIR", "media")), name="media")
 

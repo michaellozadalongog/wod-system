@@ -372,7 +372,14 @@ async function payTab() {
   if (!clients.length) { $("#main").innerHTML = "<div class='card'>Add a client first.</div>"; return; }
   const pick = clientPick("payTab"), [items, st] = await Promise.all([api(`/clients/${MC}/stripe/items`), api(`/clients/${MC}/stripe/settings`)]);
   const $$ = v => v == null ? "" : (v/100).toFixed(2);
-  $("#main").innerHTML = pick + `<div class="card"><h4>1 · Connect this business's Stripe</h4><div class="meta">Money goes straight to their account. Use a restricted key (Products, Prices, Payment Links: write).</div>
+  const sq = await api(`/clients/${MC}/square`).catch(() => ({configured: false}));
+  $("#main").innerHTML = pick + `<div class="card"><h4>◼️ Square ${sq.sandbox ? '<span class="meta">(test mode)</span>' : ""}</h4>
+  ${!sq.configured ? `<div class="meta">Uses Square already? Add SQUARE_APP_ID + SQUARE_APP_SECRET to .env to turn this on (README → Square).</div>` :
+    !sq.connected ? `<div class="meta">For shops that ring up sales on Square. The owner logs in to Square; you never see their password.</div><button class="p" onclick="sqConnect()">Connect Square</button>` :
+    `<div class="meta">🟢 Connected: <b>${esc(sq.name)}</b></div><div id="sqs" class="meta">Loading sales…</div>
+    <div class="row" style="display:flex;gap:6px;flex-wrap:wrap"><button class="s" onclick="sqItems()">See items</button><button class="s" onclick="sqToSite()">Put items + prices on website</button><button class="s" onclick="sqLink()">Make pay link</button><button class="s" onclick="sqAdd()">Add item / change price</button><button class="s" onclick="sqImport()">Import customers</button><button class="s" onclick="sqOff()">Disconnect</button></div><div id="sqo"></div>
+    ${(setTimeout(sqSales, 0), "")}<div class="meta">Tip: say "Square sales this week" or "set drain cleaning to 169 in Square" to the mic.</div>`}</div>
+  <div class="card"><h4>1 · Connect this business's Stripe</h4><div class="meta">Money goes straight to their account. Use a restricted key (Products, Prices, Payment Links: write).</div>
   <input id="sk" placeholder="rk_live_… or sk_live_…" value="${esc(st.stripe_key)}"><input id="sw" placeholder="Webhook signing secret (whsec_…)" value="${esc(st.stripe_webhook_secret)}">
   <div class="meta">In Stripe → Developers → Webhooks, add <code>${esc(st.webhook_url)}</code> with event <code>checkout.session.completed</code>.</div><button class="s" onclick="saveSk()">Save</button></div>
   <div class="card"><h4>2 · Let AI draft the price list</h4><input id="sn" placeholder="Prices/deposits the owner told you, e.g. plate $15.50, catering deposit $100"><button class="p" onclick="draftSk(this)">Draft with Ergo</button>
@@ -387,6 +394,19 @@ async function payTab() {
   <div class="card"><h4>West Oahu Digital billing</h4><div class="meta">Monthly fee: $${st.monthly_fee}. ${st.wod_stripe_ready?"":"Set STRIPE_SECRET_KEY in .env first."}</div>
   ${st.wod_retainer_link?`<code>${esc(st.wod_retainer_link)}</code><br>`:""}<button class="s" onclick="retLink()">Make monthly subscription link</button></div>`;
 }
+async function sqConnect() { const r = await api(`/clients/${MC}/square/start`, {}); window.open(r.url, "_blank"); alert("Log in to Square in the new tab, then come back and tap Payments again."); }
+async function sqSales() { const el = $("#sqs"); if (!el) return; try { const [d, w] = await Promise.all([api(`/clients/${MC}/square/sales?days=1`), api(`/clients/${MC}/square/sales?days=7`)]);
+  el.innerHTML = `Today <b>$${d.total.toFixed(2)}</b> (${d.count}) · Last 7 days <b>$${w.total.toFixed(2)}</b> (${w.count})`; } catch { el.textContent = "Couldn't load sales."; } }
+async function sqItems() { const it = await api(`/clients/${MC}/square/items`); $("#sqo").innerHTML = `<table>${it.map(x => `<tr><td>${esc(x.name)}</td><td>${x.variations.map(v => esc(v.name) + " " + (v.price_cents == null ? "—" : "$" + (v.price_cents/100).toFixed(2))).join("<br>")}</td></tr>`).join("") || "<tr><td>No items yet</td></tr>"}</table>`; }
+async function sqToSite() { if (!confirm("Replace the newest website version's Services with your Square items and prices? (Not published until you publish.)")) return; const r = await api(`/clients/${MC}/square/to-site`, {}); alert(`Copied ${r.services.length} items. Open Website → Edit visually to review, then publish.`); }
+async function sqLink() { const n = prompt("What's it for? (e.g. Deposit for water heater)"); if (!n) return; const a = parseFloat(prompt("Amount in dollars")); if (!(a > 0)) return;
+  const r = await api(`/clients/${MC}/square/link`, {name: n, amount: a}); $("#sqo").innerHTML = `<div class="meta">Pay link for ${esc(r.amount)}: <a href="${esc(r.url)}" target="_blank">${esc(r.url)}</a> <button class="s" onclick="navigator.clipboard.writeText('${esc(r.url)}').catch(()=>{})">Copy</button></div>`; }
+async function sqAdd() { const it = await api(`/clients/${MC}/square/items`); const n = prompt("Item name (existing items get the new price)"); if (!n) return; const p = parseFloat(prompt("Price in dollars")); if (!(p >= 0)) return;
+  const hit = it.find(x => x.name.toLowerCase() === n.trim().toLowerCase() && x.variations.length);
+  if (!confirm(hit ? `Change ${hit.name} to $${p.toFixed(2)} in Square?` : `Add ${n} at $${p.toFixed(2)} to Square?`)) return;
+  const r = hit ? await api(`/clients/${MC}/square/price`, {variation_id: hit.variations[0].id, price: p}) : await api(`/clients/${MC}/square/items`, {name: n.trim(), price: p}); alert("Done: " + (r.price || "")); sqItems(); }
+async function sqImport() { if (!confirm("Import Square customers as contacts? They won't get marketing texts or emails unless they opt in.")) return; const r = await api(`/clients/${MC}/square/import-customers`, {}); alert(`Imported ${r.imported}. ${r.note}`); }
+async function sqOff() { if (!confirm("Disconnect Square?")) return; await api(`/clients/${MC}/square`, null, "DELETE"); payTab(); }
 async function saveSk() { await api(`/clients/${MC}/stripe/settings`, {stripe_key: $("#sk").value, stripe_webhook_secret: $("#sw").value}, "PUT"); alert("Saved"); payTab(); }
 async function draftSk(b) { b.disabled = true; b.textContent = "Drafting…"; await api(`/clients/${MC}/stripe/draft`, {notes: $("#sn").value}).catch(()=>{}); payTab(); }
 async function saveIt(id) { const a = $("#ia"+id).value; await api(`/stripe/items/${id}`, {name: $("#in"+id).value, description: $("#id"+id).value, amount_cents: a ? Math.round(parseFloat(a)*100) : null, kind: $("#ik"+id).value, show_on_site: $("#is"+id).checked ? 1 : 0}, "PUT"); payTab(); }

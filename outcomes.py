@@ -37,6 +37,8 @@ def outcomes(cid, days=30):
     new_customers = db.row("SELECT COUNT(*) n FROM customers WHERE client_id=? AND created >= datetime('now', ?)", (cid, span))["n"]
     online = db.row("SELECT COALESCE(SUM(amount),0) s, COUNT(*) n FROM ledger WHERE client_id=? AND category='online payment' "
                     "AND date >= date('now', ?)", (cid, span))
+    square = db.row("SELECT COALESCE(SUM(amount),0) s, COUNT(*) n FROM ledger WHERE client_id=? AND category='square sale' "
+                    "AND date >= date('now', ?)", (cid, span))
     bookings = db.row("SELECT COUNT(*) n FROM bookings WHERE client_id=? AND status='booked' AND created >= datetime('now', ?)", (cid, span))["n"]
     reviews_req = db.row("SELECT COUNT(*) n FROM review_requests WHERE client_id=? AND status='sent' AND created >= datetime('now', ?)", (cid, span))["n"]
     return {
@@ -45,7 +47,8 @@ def outcomes(cid, days=30):
                  "note": "Estimate: count of automated tasks × typical minutes each"},
         "leads": {"total": sum(x["n"] for x in leads), "by_source": {x["source"]: x["n"] for x in leads},
                   "new_customers": new_customers, "review_requests_sent": reviews_req},
-        "sales": {"online_payments": round(online["s"], 2), "online_orders": online["n"], "bookings": bookings},
+        "sales": {"online_payments": round(online["s"], 2), "online_orders": online["n"], "bookings": bookings,
+                  "square_sales": round(square["s"], 2), "square_payments": square["n"]},
     }
 
 

@@ -295,3 +295,25 @@ and the client's admin token. Other commands: `list`, `stop ID`, `start ID`, `re
 
 Capacity: each client is capped at 700 MB of memory (`MEM_LIMIT`), so a 16 GB box holds about 15–18 clients
 with headroom. Put the box on a UPS; if it's off, every hosted client is down.
+
+## Live AI website editor
+
+Website → **Edit visually** → the **Tell AI what to change** box. The owner types or speaks a change in plain
+words ("add drain cleaning for $149", "we're closed Sundays now", "move Questions to the top"). Ergo changes only
+that, the preview updates, and **↶** undoes it. Nothing goes live until **Save & publish**. Hours changes ask
+first, because they also change booking times. The mic works too: "change the website headline to …" (asks yes/no).
+
+The AI can only change the site's content fields (text, services, prices, FAQ, section order, style), never the
+HTML, so a bad answer can't break the page or inject code.
+
+## Square
+
+For shops that already use Square. One-time WOD setup: create an app at developer.squareup.com, add the OAuth
+redirect URL `<PUBLIC_BASE_URL>/square/oauth/callback`, and put `SQUARE_APP_ID` / `SQUARE_APP_SECRET` in `.env`
+(start with `SQUARE_ENV=sandbox`). Then each owner taps **Payments → Connect Square**.
+
+What it does: today's / this week's Square sales · copy Square items + prices onto the website · add an item or
+change a price (asks first) · make a Square pay link · import Square customers as contacts (no marketing consent) ·
+count Square sales in the monthly report (webhook `payment.updated` → `<PUBLIC_BASE_URL>/api/public/square/webhook`,
+signature key in `SQUARE_WEBHOOK_KEY`). Voice: "Square sales this week", "set drain cleaning to 169 in Square",
+"make a Square pay link for 75 dollars".
