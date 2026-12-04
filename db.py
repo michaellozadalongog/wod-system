@@ -2,6 +2,25 @@ import json
 import os
 import sqlite3
 
+
+def _load_env(path=".env"):
+    """Reads KEY=VALUE lines from .env when running without Docker (e.g. on a Mac). Real env vars win."""
+    if not os.path.exists(path):
+        return
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        v = v.strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+            v = v[1:-1]
+        if v:
+            os.environ.setdefault(k.strip(), v)
+
+
+_load_env()
+
 DB_PATH = os.getenv("WOD_DB", "wod.db")
 
 SCHEMA = """
