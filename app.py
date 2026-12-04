@@ -454,7 +454,7 @@ def invoice_run():
 @app.get("/healthz")
 def healthz():
     db.row("SELECT 1 AS ok")
-    return {"ok": True, "version": VERSION, "mode": "single" if SINGLE else "agency"}
+    return {"ok": True, "version": VERSION, "mode": "single" if SINGLE else "agency", "ai": ergo.status()["label"]}
 
 
 @app.get("/api/stats", dependencies=[Depends(admin)])

@@ -333,3 +333,20 @@ owner gets a copy. STOP / START / HELP always work first.
 
 Twilio: number → Messaging → "A message comes in" → `<PUBLIC_BASE_URL>/api/public/sms/inbound`.
 Carriers deliver business texts from 10DLC numbers only after A2P registration.
+
+## Choose the AI brain
+
+`AI_PROVIDER` in `.env` picks the model the whole system uses (posts, replies, chat, phone, voice commands,
+text line, website editor):
+
+| Provider | Model | Cost | Use for |
+|---|---|---|---|
+| `bedrock` (default) | Amazon Ergo | ~$1 / $3 per million tokens | Client work |
+| `nvidia` | NVIDIA Nemotron 3 Ultra (build.nvidia.com) | Free trial tier | Testing |
+| `openrouter` | Nemotron 3 Ultra `:free`, or the paid route | Free / ~$0.50 / $2.20 | Testing, or paid for clients |
+| `opencode` | Nemotron 3 Ultra Free (OpenCode Zen) | Free | Testing |
+| `custom` | Any OpenAI-compatible server | — | Anything else |
+
+`AI_FALLBACK` is used when the main one fails, e.g. `AI_PROVIDER=bedrock` + `AI_FALLBACK=nvidia`.
+**Free endpoints log prompts and ask you not to send personal data**, so don't run real clients' customer
+info through a free tier. Use Bedrock or a paid route for that.
