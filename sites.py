@@ -148,55 +148,114 @@ def render(c, content, base=""):
         for f in content.get("faq", [])]}
     jl = lambda o: json.dumps(o).replace("</", "<\\/")
     font = st["font"].replace(" ", "+")
+    today_name, today_hours, dk = "", "", ""
+    try:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        dk = datetime.now(ZoneInfo("Pacific/Honolulu")).strftime("%a").lower()[:3]
+        for n, t, k, _ in hrs:
+            if k == dk:
+                today_name, today_hours = n, t
+    except Exception:  # noqa: BLE001
+        pass
+    area = content.get("service_area") or []
+    maps_q = " ".join(x for x in [c.get("address") or "", c["city"] or "", "HI"] if x).strip()
+    services_html = ''.join(
+        f'<article class="svc"><div class="num">{i + 1:02d}</div><h3>{e(s.get("name"))}</h3><p>{e(s.get("description"))}</p>'
+        + (('<div class="price">' + e(s.get("price")) + '</div>') if s.get("price") else '') + '</article>'
+        for i, s in enumerate(content.get('services', [])))
     blocks = {
-        "services": f"""<section class="alt"><div class="w"><h2>Services</h2><div class="grid">{''.join(f'<div class="card"><h3>{e(s.get("name"))}</h3><p>{e(s.get("description"))}</p>{f"<div class=price>{e(s.get('price'))}</div>" if s.get("price") else ""}</div>' for s in content.get('services', []))}</div></div></section>""",
-        "pay": f"""{f'<section><div class="w"><h2>Pay online</h2><div class="grid">' + ''.join(f'<div class="card"><h3>{e(p["name"])}</h3><div class="price">${p["amount_cents"]/100:,.2f}{"/mo" if p["kind"]=="monthly" else ""}</div><p><a class="btn" href="{e(safe_url(p["payment_link"]))}">Pay securely</a></p></div>' for p in pay) + '</div><p class="small">Payments processed by Stripe.</p></div></section>' if pay else ''}""",
-        "why": f"""<section><div class="w"><h2>Why {e(c['name'])}</h2><div class="grid">{''.join(f'<div class="card">{e(x)}</div>' for x in content.get('why_us', []))}</div>
-<p style="margin-top:20px">{'</p><p>'.join(e(p) for p in str(content.get('about', '')).split(chr(10)) if p.strip())}</p></div></section>""",
-        "faq": f"""<section class="alt"><div class="w"><h2>Questions</h2>{''.join(f'<details><summary>{e(f.get("q"))}</summary><p>{e(f.get("a"))}</p></details>' for f in content.get('faq', []))}</div></section>""",
-        "contact": f"""<section><div class="w grid"><div><h2>Hours</h2><table>{''.join(f'<tr><td>{n}</td><td>{t}</td></tr>' for n, t, _, _ in hrs)}</table>
-<p>{e(c.get('address') or '')} {e(c['city'])}{', HI' if c['city'] else ''}</p>{f'<p>Serving {e(", ".join(content.get("service_area", [])))}</p>' if content.get('service_area') else ''}</div>
-<div id="join"><h2>Get updates</h2><form id="sub"><input name="name" placeholder="Name"><input name="phone" placeholder="Mobile number"><input name="email" placeholder="Email">
-<label class="small"><input type="checkbox" name="sms" style="width:auto"> <span id="ct">Text me offers and updates.</span></label><br>
-<label class="small"><input type="checkbox" name="em" style="width:auto"> Email me offers and updates.</label><br><button class="btn" style="border:0;margin-top:8px">Sign up</button><p id="sm" class="small"></p></form></div></div></section>""",
+        "services": f"""<section id="services"><div class="w"><div class="eyebrow">What we do</div><h2>Services</h2><div class="svcs">{services_html}</div></div></section>""",
+        "pay": f"""{f'<section class="tint"><div class="w"><div class="eyebrow">Fast and secure</div><h2>Pay online</h2><div class="svcs">' + ''.join(f'<article class="svc"><h3>{e(p["name"])}</h3><div class="price big">${p["amount_cents"]/100:,.2f}{"<small>/mo</small>" if p["kind"]=="monthly" else ""}</div><a class="btn" href="{e(safe_url(p["payment_link"]))}">Pay securely</a></article>' for p in pay) + '</div><p class="small">Payments processed by Stripe.</p></div></section>' if pay else ''}""",
+        "why": f"""<section class="tint"><div class="w two"><div><div class="eyebrow">About us</div><h2>Why {e(c['name'])}</h2>
+<div class="about"><p>{'</p><p>'.join(e(p) for p in str(content.get('about', '')).split(chr(10)) if p.strip())}</p></div></div>
+<ul class="why">{''.join(f'<li><span class="tick">✓</span><span>{e(x)}</span></li>' for x in content.get('why_us', []))}</ul></div></section>""",
+        "faq": f"""<section><div class="w narrow"><div class="eyebrow">Good to know</div><h2>Questions</h2>{''.join(f'<details><summary>{e(f.get("q"))}</summary><p>{e(f.get("a"))}</p></details>' for f in content.get('faq', []))}</div></section>""",
+        "contact": f"""<section class="tint" id="visit"><div class="w two"><div class="panel"><div class="eyebrow">Visit or call</div><h2>Hours</h2>
+<table class="hours">{''.join(f'<tr class="{"today" if k == dk else ""}"><td>{n}</td><td>{t}</td></tr>' for n, t, k, _ in hrs)}</table>
+{f'<p class="addr">{e(c.get("address") or "")} {e(c["city"])}{", HI" if c["city"] else ""}</p>' if (c.get("address") or c["city"]) else ''}
+{f'<a class="btn ghost dark" href="https://www.google.com/maps/search/?api=1&query={e(maps_q)}" rel="noopener">Get directions</a>' if maps_q != "HI" else ''}
+{f'<p class="small">Serving {e(", ".join(area))}</p>' if area else ''}</div>
+<div class="panel" id="join"><div class="eyebrow">Stay in the loop</div><h2>Get offers and updates</h2><form id="sub"><input name="name" placeholder="Name" autocomplete="name"><input name="phone" placeholder="Mobile number" autocomplete="tel" inputmode="tel"><input name="email" placeholder="Email" autocomplete="email" inputmode="email">
+<label class="chk"><input type="checkbox" name="sms"> <span id="ct">Text me offers and updates.</span></label>
+<label class="chk"><input type="checkbox" name="em"> Email me offers and updates.</label><button class="btn wide">Sign up</button><p id="sm" class="small"></p></form></div></div></section>""",
     }
     order = [x for x in (content.get('sections') or SECTION_ORDER) if x in blocks] + [x for x in SECTION_ORDER if x not in (content.get('sections') or SECTION_ORDER)]
     body = ''.join(blocks[x] for x in order if x not in (content.get('hidden') or []))
+    socials = ''.join(f'<a href="{e(safe_url(u))}" rel="noopener">{e(k.title())}</a>' for k, u in json.loads(c.get('social_links') or '{}').items() if safe_url(u))
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{e(content.get('seo_title') or c['name'])}</title><meta name="description" content="{e(content.get('meta_description'))}">
+<meta name="theme-color" content="{st['primary']}">
 <meta property="og:title" content="{e(content.get('seo_title') or c['name'])}"><meta property="og:description" content="{e(content.get('meta_description'))}">
 {f'<meta property="og:image" content="{e(hero)}">' if hero else ''}
-<link href="https://fonts.googleapis.com/css2?family={font}:wght@400;700;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family={font}:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script type="application/ld+json">{jl(schema)}</script><script type="application/ld+json">{jl(faq_schema)}</script>
 <style>
-:root{{--p:{st['primary']};--a:{st['accent']};--bg:{st['bg']}}}*{{box-sizing:border-box}}
-body{{margin:0;font:17px/1.6 Inter,system-ui,sans-serif;color:#1a1a1a;background:var(--bg)}}
-h1,h2,h3{{font-family:'{st['font']}',system-ui,sans-serif;line-height:1.1;margin:0 0 12px}}
-.w{{max-width:1100px;margin:auto;padding:0 20px}}nav{{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;background:var(--p);color:#fff;position:sticky;top:0;z-index:5}}
-nav b{{font-size:18px}}.btn{{display:inline-block;background:var(--a);color:#111;font-weight:700;padding:13px 22px;border-radius:12px;text-decoration:none;min-height:44px}}
-.ghost{{background:transparent;border:2px solid currentColor;color:inherit}}
-.hero{{display:grid;grid-template-columns:1.1fr 1fr;gap:30px;align-items:center;padding:56px 0}}@media(max-width:760px){{.hero{{grid-template-columns:1fr;padding:30px 0}}}}
-.hero h1{{font-size:clamp(34px,5vw,56px);color:var(--p)}}.hero img{{width:100%;border-radius:22px;aspect-ratio:4/3;object-fit:cover;background:#ddd}}
-section{{padding:44px 0}}.alt{{background:#fff}}.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}}
-.card{{background:var(--bg);border-radius:18px;padding:20px;border:1px solid #0001}}.price{{color:var(--p);font-weight:700}}
-details{{background:#fff;border-radius:14px;padding:14px 18px;margin:8px 0;border:1px solid #0001}}summary{{font-weight:600;cursor:pointer}}
-table{{border-collapse:collapse}}td{{padding:4px 16px 4px 0}}form input{{padding:12px;border:1px solid #ccc;border-radius:10px;font:16px Inter;width:100%;margin:4px 0}}
-footer{{background:var(--p);color:#fff;padding:30px 0;font-size:15px}}.small{{font-size:13px;opacity:.75}}
+:root{{--p:{st['primary']};--a:{st['accent']};--bg:{st['bg']};--ink:#16181d;--mute:#5b6270;--line:rgba(0,0,0,.08);--r:20px}}
+*{{box-sizing:border-box}}html{{scroll-behavior:smooth}}
+body{{margin:0;font:17px/1.65 Inter,system-ui,sans-serif;color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased}}
+h1,h2,h3{{font-family:'{st['font']}',system-ui,sans-serif;line-height:1.08;margin:0 0 14px;letter-spacing:-.02em}}
+h2{{font-size:clamp(28px,4vw,42px)}}h3{{font-size:20px}}a{{color:inherit}}
+.w{{max-width:1120px;margin:auto;padding:0 22px}}.narrow{{max-width:760px}}
+.eyebrow{{display:inline-block;font:700 12px/1 Inter;letter-spacing:.14em;text-transform:uppercase;color:var(--p);background:color-mix(in srgb,var(--p) 10%,transparent);padding:8px 12px;border-radius:999px;margin-bottom:14px}}
+nav{{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:saturate(1.6) blur(14px);-webkit-backdrop-filter:saturate(1.6) blur(14px);border-bottom:1px solid var(--line)}}
+nav .w{{display:flex;justify-content:space-between;align-items:center;height:68px}}nav b{{font:800 19px '{st['font']}',sans-serif;color:var(--p)}}
+nav .links{{display:flex;gap:22px;align-items:center;font-weight:600;font-size:15px}}nav .links a{{text-decoration:none;color:var(--mute)}}nav .links a:hover{{color:var(--ink)}}
+@media(max-width:760px){{nav .links a.hide-sm,nav .hide-sm{{display:none}}nav b{{font-size:17px}}}}
+.btn{{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--a);color:#111;font-weight:700;padding:14px 24px;border-radius:14px;text-decoration:none;min-height:48px;border:0;font-size:16px;cursor:pointer;box-shadow:0 8px 22px -10px color-mix(in srgb,var(--a) 80%,#000);transition:transform .15s,box-shadow .15s}}
+.btn:hover{{transform:translateY(-1px);box-shadow:0 12px 26px -10px color-mix(in srgb,var(--a) 80%,#000)}}.btn.sm{{padding:10px 16px;min-height:42px;font-size:15px}}
+.ghost{{background:transparent;border:2px solid rgba(255,255,255,.7);color:#fff;box-shadow:none}}.ghost.dark{{border-color:var(--p);color:var(--p);margin-top:6px}}.wide{{width:100%;margin-top:12px}}
+.hero{{position:relative;color:#fff;background:var(--p);overflow:hidden}}
+.hero .bgimg{{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.42}}
+.hero:after{{content:"";position:absolute;inset:0;background:linear-gradient(105deg,color-mix(in srgb,var(--p) 96%,#000) 0%,color-mix(in srgb,var(--p) 70%,transparent) 55%,transparent 100%)}}
+.hero .w{{position:relative;z-index:1;padding-top:92px;padding-bottom:96px}}
+.hero h1{{font-size:clamp(38px,6vw,68px);max-width:760px}}.hero p.sub{{font-size:clamp(18px,2vw,21px);max-width:620px;opacity:.92;margin:0 0 28px}}
+.hero .ctas{{display:flex;gap:12px;flex-wrap:wrap}}
+.chips{{display:flex;gap:10px;flex-wrap:wrap;margin-top:30px}}.chip{{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.25);padding:8px 14px;border-radius:999px;font-size:14px;font-weight:600}}
+section{{padding:84px 0}}@media(max-width:760px){{section{{padding:60px 0}}.hero .w{{padding-top:64px;padding-bottom:70px}}}}
+.tint{{background:#fff}}
+.svcs{{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:18px;margin-top:10px}}
+.svc{{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:26px;box-shadow:0 1px 2px rgba(0,0,0,.04);transition:transform .2s,box-shadow .2s}}
+.tint .svc{{background:var(--bg)}}.svc:hover{{transform:translateY(-3px);box-shadow:0 18px 40px -22px rgba(0,0,0,.28)}}
+.svc .num{{font:800 13px Inter;color:var(--a);letter-spacing:.08em;margin-bottom:12px}}.svc p{{color:var(--mute);margin:0}}
+.price{{margin-top:14px;font-weight:800;color:var(--p);font-size:18px}}.price.big{{font-size:30px;margin:6px 0 16px}}.price small{{font-size:15px;font-weight:600;color:var(--mute)}}
+.two{{display:grid;grid-template-columns:1.1fr 1fr;gap:48px;align-items:start}}@media(max-width:860px){{.two{{grid-template-columns:1fr;gap:28px}}}}
+.about p{{color:var(--mute);margin:0 0 14px}}
+.why{{list-style:none;margin:0;padding:0;display:grid;gap:12px}}.why li{{display:flex;gap:14px;align-items:flex-start;background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:18px 20px;font-weight:600}}
+.tick{{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--p);color:#fff;font-size:15px}}
+details{{background:#fff;border:1px solid var(--line);border-radius:16px;padding:0 22px;margin:10px 0}}details[open]{{box-shadow:0 14px 30px -22px rgba(0,0,0,.35)}}
+summary{{font-weight:700;cursor:pointer;list-style:none;padding:18px 0;display:flex;justify-content:space-between;gap:16px}}summary::-webkit-details-marker{{display:none}}
+summary:after{{content:"+";font-size:22px;line-height:1;color:var(--p)}}details[open] summary:after{{content:"–"}}details p{{color:var(--mute);margin:0 0 18px}}
+.panel{{background:var(--bg);border:1px solid var(--line);border-radius:24px;padding:30px}}
+.hours{{width:100%;border-collapse:collapse;margin-bottom:14px}}.hours td{{padding:10px 0;border-bottom:1px solid var(--line)}}.hours td:last-child{{text-align:right;color:var(--mute)}}
+.hours tr.today td{{font-weight:800;color:var(--p)}}.addr{{font-weight:600}}
+form input:not([type=checkbox]){{display:block;width:100%;padding:14px 16px;border:1px solid #d6d8dc;border-radius:12px;font:16px Inter;margin:0 0 10px;background:#fff}}
+form input:focus{{outline:3px solid color-mix(in srgb,var(--p) 25%,transparent);border-color:var(--p)}}
+.chk{{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--mute);margin:8px 0}}.chk input{{margin-top:3px;width:18px;height:18px;flex:none}}
+footer{{background:color-mix(in srgb,var(--p) 92%,#000);color:#fff;padding:48px 0 110px;font-size:15px}}footer .w{{display:grid;gap:10px}}footer a{{color:#fff;opacity:.85}}
+footer .soc{{display:flex;gap:16px;flex-wrap:wrap}}.small{{font-size:13px;opacity:.75}}
+.mbar{{position:fixed;left:12px;right:12px;bottom:12px;z-index:30;display:none;gap:10px}}.mbar .btn{{flex:1}}.mbar .call{{background:#fff;color:var(--p);box-shadow:0 10px 30px -12px rgba(0,0,0,.4)}}
+@media(max-width:760px){{.mbar{{display:flex}}}}
+@media(prefers-reduced-motion:reduce){{*{{transition:none!important;scroll-behavior:auto!important}}}}
 </style></head><body>
 {f'<div style="background:#b91c1c;color:#fff;padding:14px 20px;font-weight:700;text-align:center">⚠️ {e(c.get("emergency_message") or "We are closed due to an emergency.")} Follow official instructions. Danger? Call 911.</div>' if c.get('emergency_on') else ''}
-<nav><b>{e(c['name'])}</b>{f'<a class="btn" href="tel:{e(tel)}">Call {e(c["phone"])}</a>' if tel else ''}</nav>
-<div class="w"><div class="hero"><div><h1>{e(content.get('headline'))}</h1><p style="font-size:19px">{e(content.get('subhead'))}</p>
-<a class="btn" href="#book" onclick="document.querySelector('.wod-btn')&&document.querySelector('.wod-btn').click();return false">{e(content.get('cta') or 'Book now')}</a>
-{f' <a class="btn ghost" href="tel:{e(tel)}">Call</a>' if tel else ''}</div>{f'<img src="{e(hero)}" alt="{e(c["name"])}">' if hero else ''}</div></div>
+<nav><div class="w"><b>{e(c['name'])}</b><div class="links"><a class="hide-sm" href="#services">Services</a><a class="hide-sm" href="#visit">Hours</a>{f'<a class="btn sm" href="tel:{e(tel)}">Call<span class="hide-sm"> {e(c["phone"])}</span></a>' if tel else ''}</div></div></nav>
+<header class="hero">{f'<img class="bgimg" src="{e(hero)}" alt="">' if hero else ''}<div class="w">
+<h1>{e(content.get('headline'))}</h1><p class="sub">{e(content.get('subhead'))}</p>
+<div class="ctas"><a class="btn" href="#book" onclick="document.querySelector('.wod-btn')&&document.querySelector('.wod-btn').click();return false">{e(content.get('cta') or 'Book now')}</a>
+{f'<a class="btn ghost" href="tel:{e(tel)}">Call {e(c["phone"])}</a>' if tel else ''}</div>
+<div class="chips">{f'<span class="chip">Today: {e(today_hours)}</span>' if today_hours else ''}{f'<span class="chip">📍 {e(c["city"])}, Hawaiʻi</span>' if c["city"] else ''}<span class="chip">Book online 24/7</span></div>
+</div></header>
 {body}
-<footer><div class="w"><b>{e(c['name'])}</b><br>{e(c['phone'])} · {e(c['city'])}, Hawaii<br>
-{' · '.join(f'<a style="color:#fff" href="{e(safe_url(u))}" rel="noopener">{k.title()}</a>' for k, u in json.loads(c.get('social_links') or '{}').items() if safe_url(u))}<br>{policy_links(c, base)}<span class="small">Website by West Oahu Digital</span></div></footer>
+<footer><div class="w"><b style="font-size:18px">{e(c['name'])}</b><span>{e(c['phone'])}{' · ' if c['phone'] and c['city'] else ''}{e(c['city'])}{', Hawaiʻi' if c['city'] else ''}</span>
+{f'<div class="soc">{socials}</div>' if socials else ''}<div>{policy_links(c, base)}</div><span class="small">Website by West Oahu Digital</span></div></footer>
+<div class="mbar">{f'<a class="btn call" href="tel:{e(tel)}">Call</a>' if tel else ''}<a class="btn" href="#book" onclick="document.querySelector('.wod-btn')&&document.querySelector('.wod-btn').click();return false">{e(content.get('cta') or 'Book now')}</a></div>
 <script src="{e(base)}/static/widget.js" data-key="{e(key)}" data-color="{st['primary']}"></script>
-<script>{{const f=document.getElementById('sub'),api='{e(base)}/api/public/{e(key)}';
+<script>{{const f=document.getElementById('sub');if(f){{const api='{e(base)}/api/public/{e(key)}';
 fetch(api+'/consent-text').then(r=>r.json()).then(d=>document.getElementById('ct').textContent=d.text).catch(()=>{{}});
 f.onsubmit=ev=>{{ev.preventDefault();const d=new FormData(f);fetch(api+'/subscribe',{{method:'POST',headers:{{'Content-Type':'application/json'}},
 body:JSON.stringify({{name:d.get('name'),phone:d.get('phone'),email:d.get('email'),sms_consent:!!d.get('sms'),email_consent:!!d.get('em')}})}})
-.then(r=>r.json()).then(r=>{{document.getElementById('sm').textContent=r.message||r.detail;f.reset()}})}}}}</script>
+.then(r=>r.json()).then(r=>{{document.getElementById('sm').textContent=r.message||r.detail;f.reset()}})}}}}}}</script>
 </body></html>"""
 
 
